@@ -6,7 +6,26 @@ import {
   createVesselMesh,
   createStoryNpcMesh,
 } from '../world/SongPropsBuilder.js';
-import { createSteamPuffTexture, createDiegeticGlyphTexture } from '../world/ProceduralTextures.js';
+import { createSteamPuffTexture, createDiegeticGlyphTexture, createBrushRingTexture } from '../world/ProceduralTextures.js';
+
+let _inkDotTex = null;
+function inkDotTexture() {
+  if (_inkDotTex) return _inkDotTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  g.beginPath();
+  g.arc(32, 32, 20, 0, Math.PI * 2);
+  g.fillStyle = '#ffffff';
+  g.fill();
+  g.lineWidth = 7;
+  g.strokeStyle = '#22305e';
+  g.stroke();
+  _inkDotTex = new THREE.CanvasTexture(c);
+  _inkDotTex.colorSpace = THREE.SRGBColorSpace;
+  return _inkDotTex;
+}
 import { buildThreeScreenWorlds, buildScenicSlides } from '../theater/ScreenWorldsBuilder.js';
 import { buildGrandTheater } from '../theater/GrandTheaterBuilder.js';
 import { FoldingScreenSystem } from '../theater/FoldingScreenSystem.js';
@@ -79,14 +98,30 @@ export class GameEngine {
     this._v3 = new THREE.Vector3();
     this._v4 = new THREE.Vector3();
     this.aimSteer = 0;
+    this.aimSteerTarget = 0;
     this.rightMouseCharging = false;
     this.pointerDownTime = 0;
     this.lockedAimTargetId = null;
+    this.assistLockId = null;
+    this.assistPull = 0;
+    this.chargeRatio = 0;
+    this.chargeFullPulse = 0;
     this.bufferedLaunchTimer = 0;
+    this.bufferedRelease = null;
     this.lastCatchTime = -10;
     this.dishSquash = 1.0;
+    this.fovKick = 0;
+    this.baseFov = 0;
     this.activeTheaterFocus = 'leaf-bianhe';
     this.waypointPingTimer = 0;
+
+    // 手感 2.0：阻尼弹簧镜头、子弹时间缓入缓出、菜碗拖尾与落地 / 出手反馈
+    this._v5 = new THREE.Vector3();
+    this.timeScale = 1;
+    this.camVel = { x: 0, y: 0, z: 0 };
+    this.dishVelSmooth = new THREE.Vector2();
+    this.chargeTickTimer = 0;
+    this.landPuffCooldown = 0;
 
     // 连击与剧场成长数据
     this.borderCombo = 0;
@@ -161,7 +196,9 @@ export class GameEngine {
     this.scene.add(this.landingRingMesh);
     this.waypointGroup = this._createWaypointGroup();
     this.scene.add(this.waypointGroup.group);
-    this.particlePool = this._createSpriteParticlePool(90);
+    this.particlePool = this._createSpriteParticlePool(110);
+    this.dishTrail = this._createDishTrail(26);
+    this.scene.add(this.dishTrail.mesh);
     this.chargeArcMesh = this._createChargeArcVisual();
     this.scene.add(this.chargeArcMesh);
     this.guideFirefly = this._createGuideFirefly();
@@ -239,6 +276,111 @@ export class GameEngine {
     return mesh;
   }
 
+  _createDishTrail(n) {
+    const positions = new Float32Array(n * 2 * 3);
+    const colors = new Float32Array(n * 2 * 4);
+    const idx = [];
+    for (let i = 0; i < n - 1; i++) {
+      const a = i * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+    geo.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    mesh.visible = false;
+    return { mesh, pts: Array.from({ length: n }, () => new THREE.Vector3()), count: 0, n, fade: 0 };
+  }
+
+  _updateDishTrail(dt, dishWp) {
+    const tr = this.dishTrail;
+    if (!tr) return;
+    const airborne = !this.dish.onHostId && this.isInteractivePlay();
+    tr.fade += ((airborne ? 1 : 0) - tr.fade) * Math.min(1, dt * (airborne ? 14 : 5));
+    if (tr.count === 0 || tr.pts[0].distanceTo(dishWp) > 3.5) {
+      for (const p of tr.pts) p.copy(dishWp);
+      tr.count = 1;
+    } else if (tr.pts[0].distanceTo(dishWp) > 0.07) {
+      for (let i = tr.n - 1; i > 0; i--) tr.pts[i].copy(tr.pts[i - 1]);
+      tr.pts[0].copy(dishWp);
+    } else {
+      tr.pts[0].copy(dishWp);
+    }
+    if (!airborne) {
+      for (let i = 1; i < tr.n; i++) tr.pts[i].lerp(tr.pts[i - 1], Math.min(1, dt * 9));
+    }
+    const pos = tr.mesh.geometry.attributes.position;
+    const col = tr.mesh.geometry.attributes.color;
+    const heat = this.dish.temp / 100;
+    for (let i = 0; i < tr.n; i++) {
+      const p = tr.pts[i];
+      const prev = tr.pts[Math.max(0, i - 1)];
+      const next = tr.pts[Math.min(tr.n - 1, i + 1)];
+      let dx = prev.x - next.x;
+      let dy = prev.y - next.y;
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      const t = i / (tr.n - 1);
+      const w = (Math.pow(1 - t, 0.75) * 0.4 + 0.012) * (0.4 + 0.6 * tr.fade);
+      pos.setXYZ(i * 2, p.x - dy * w, p.y + dx * w, p.z + 0.06);
+      pos.setXYZ(i * 2 + 1, p.x + dy * w, p.y - dx * w, p.z + 0.06);
+      const g = 0.4 + 0.45 * t + (1 - heat) * 0.25;
+      const b = 0.1 + 0.55 * t + (1 - heat) * 0.6;
+      const a = Math.pow(1 - t, 1.1) * 0.95 * tr.fade;
+      col.setXYZW(i * 2, 1.0, Math.min(1, g), Math.min(1, b), a);
+      col.setXYZW(i * 2 + 1, 1.0, Math.min(1, g), Math.min(1, b), a);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    tr.mesh.visible = tr.fade > 0.02;
+  }
+
+  /** 菜碗砸地 / 砸台：压扁、溅汤、轻震 —— 不再"退回本层"，只罚一点温度 */
+  _onDishImpact(impact) {
+    const wp = this._getDishWorldPos(this._v5);
+    this.dishSquash = Math.min(this.dishSquash, Math.max(0.56, 1 - impact * 0.03));
+    if (this.landPuffCooldown <= 0) {
+      this.landPuffCooldown = 0.14;
+      this._spawnParticles(wp.x, wp.y - 0.2, impact > 11 ? 10 : 5, 0xfff3dc, false, wp.z + 0.3);
+      this.cb.onAudio?.(impact > 11 ? 'splat' : 'land');
+    }
+    if (impact > 11 && this.isInteractivePlay()) {
+      this.cameraShake = Math.max(this.cameraShake, 0.16);
+      this.dish.temp = Math.max(0, this.dish.temp - 3);
+      this.dish.integrity = Math.max(30, this.dish.integrity - 4);
+      this._spawnParticles(wp.x, wp.y, 6, 0xf6b844, true, wp.z + 0.35);
+      this._emitCommentary('splat', '咚！汤汁溅了几滴，稳住再来！');
+    }
+  }
+
+  /** 出手：器物一挤、菜碗一拉、镜头轻推、呼地一声 */
+  _onLaunchFeedback(host, wasCharged) {
+    const full = wasCharged >= 0.5;
+    this.dishSquash = 1.3;
+    host.actionPulse = Math.max(host.actionPulse, 1.0);
+    this.fovKick = Math.min(this.fovKick, full ? -2.2 : -1.0);
+    this.cb.onAudio?.('launch', full ? 1 : 0);
+    const wp = this._getDishWorldPos(this._v5);
+    this._spawnParticles(wp.x, wp.y - 0.25, full ? 8 : 4, 0xfff3dc, false, wp.z + 0.3);
+    if (full) this.cameraShake = Math.max(this.cameraShake, 0.08);
+  }
+
+  /** 临界阻尼弹簧（与 Unity SmoothDamp 同构） */
+  _smoothDamp(cur, target, key, smoothTime, dt) {
+    const omega = 2 / Math.max(0.0001, smoothTime);
+    const x = omega * dt;
+    const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = cur - target;
+    const temp = (this.camVel[key] + omega * change) * dt;
+    this.camVel[key] = (this.camVel[key] - omega * temp) * exp;
+    return target + (change + temp) * exp;
+  }
+
   _createChargeArcVisual() {
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffd25a,
@@ -309,14 +451,17 @@ export class GameEngine {
 
   _createTrajectoryDots(count) {
     const dots = [];
-    const geo = new THREE.SphereGeometry(0.11, 8, 8);
+    const tex = inkDotTexture();
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xffd35c,
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.92 - (i / count) * 0.65,
+        depthWrite: false,
+        opacity: 0.95 - (i / count) * 0.6,
       });
-      const m = new THREE.Mesh(geo, mat);
+      const m = new THREE.Sprite(mat);
+      m.renderOrder = 4;
       const t = i / Math.max(1, count - 1);
       m.scale.setScalar(1.05 - t * 0.45);
       m.visible = false;
@@ -329,13 +474,14 @@ export class GameEngine {
   _createLandingRingVisual() {
     const g = new THREE.Group();
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0x8be8a8,
+      map: createBrushRingTexture('white'),
+      color: 0xfff0d0,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.95,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const outer = new THREE.Mesh(new THREE.RingGeometry(0.48, 0.72, 24), outerMat);
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), outerMat);
     const inner = new THREE.Mesh(
       new THREE.CircleGeometry(0.2, 16),
       new THREE.MeshBasicMaterial({
@@ -543,13 +689,33 @@ export class GameEngine {
     this.hatch23Pulse = 0;
     this.usedKinds.clear();
     this.aimSteer = 0;
+    this.aimSteerTarget = 0;
     this.rightMouseCharging = false;
     this.lockedAimTargetId = null;
+    this.assistLockId = null;
+    this.assistPull = 0;
+    this.chargeRatio = 0;
+    this.chargeFullPulse = 0;
     this.bufferedLaunchTimer = 0;
+    this.bufferedRelease = null;
     this.lastCatchTime = -10;
     this.dishSquash = 1.0;
+    this.fovKick = 0;
+    this.baseFov = 0;
     this.activeTheaterFocus = 'leaf-bianhe';
     this.waypointPingTimer = 0;
+    this.timeScale = 1;
+    this.camVel.x = 0;
+    this.camVel.y = 0;
+    this.camVel.z = 0;
+    this.dishVelSmooth.set(0, 0);
+    this.chargeTickTimer = 0;
+    this.landPuffCooldown = 0;
+    if (this.dishTrail) {
+      this.dishTrail.count = 0;
+      this.dishTrail.fade = 0;
+      this.dishTrail.mesh.visible = false;
+    }
     if (this.landingRingMesh) this.landingRingMesh.visible = false;
     if (this.waypointGroup) {
       this.waypointGroup.group.visible = false;
@@ -574,7 +740,11 @@ export class GameEngine {
     this.hoveredTargetId = null;
 
     // 恢复场景雾效、阴影边界与 Act 0 幕景
-    this.scene.fog.density = 0.013;
+    this.scene.fog.density = 0.0042;
+    for (const [leafId, leaf] of this.screenSystem.leaves) {
+      leaf.unfold = leafId === 'leaf-fanlou' ? 1 : 0;
+    }
+    this.syncLeafVisibility(0);
     this.worldRefs.setBackdropOpacity?.(1);
     this.worldRefs.setTheaterGatesOpen?.(false);
     this.worldRefs.setColdWindowVisible?.(true);
@@ -841,7 +1011,7 @@ export class GameEngine {
         ? this._getDishWorldPos(this._v3)
         : this._getVesselWorldPos(host, this._v3);
     const dx = this.mouseWorld.x - originWp.x;
-    this.aimSteer = THREE.MathUtils.clamp(dx / 7.2, -1.25, 1.25);
+    this.aimSteerTarget = THREE.MathUtils.clamp(dx / 7.2, -1.25, 1.25);
   }
 
   _canHostCharge(host) {
@@ -855,6 +1025,16 @@ export class GameEngine {
     if (this.guidePaused) return;
     this.keys.add(code);
     this.idleTimer = 0;
+
+    // 蓄力中按方向键：先给一个立即的位移，再交给连续扫描，
+    // 这样"点一下"有反应、"按住"又能细细微调。
+    if (this.charging && !this.rightMouseCharging) {
+      if (code === 'KeyA' || code === 'ArrowLeft') {
+        this.aimSteer = THREE.MathUtils.clamp(this.aimSteer - 0.15, -1.25, 1.25);
+      } else if (code === 'KeyD' || code === 'ArrowRight') {
+        this.aimSteer = THREE.MathUtils.clamp(this.aimSteer + 0.15, -1.25, 1.25);
+      }
+    }
 
     if (this.state === 'intro') {
       this.skipIntro();
@@ -999,8 +1179,11 @@ export class GameEngine {
         this.charging = true;
         this.rightMouseCharging = true;
         this.chargeTime = 0;
+        this.chargeRatio = 0;
         this.lockedAimTargetId = null;
         this._syncRightMouseAim();
+        // 起手的一帧直接对齐鼠标，之后再做平滑，避免"按下瞬间还在旧角度"
+        this.aimSteer = this.aimSteerTarget;
         this.cb.onAudio?.('charge');
       }
       return;
@@ -1217,7 +1400,7 @@ export class GameEngine {
   /** 计算蓄力后的精确抛射向量（支持连续微调 steer 与智能磁吸目标锁定） */
   _computeChargeVector(host) {
     const heatMul = this._getHeatMomentumFactor();
-    const ratio = THREE.MathUtils.clamp((this.chargeTime - 0.06) / 0.48, 0, 1);
+    const ratio = THREE.MathUtils.clamp((this.chargeTime - 0.05) / 0.50, 0, 1);
     const power = 0.88 + ratio * 0.5;
     const steer = this.aimSteer;
     const hasSteer = Math.abs(steer) > 0.08;
@@ -1281,7 +1464,16 @@ export class GameEngine {
     return this._applyAimAssist(host, vx, vy);
   }
 
-  /** 轻微磁吸瞄准辅助：弹道落点接近目标时自动微调并高亮落点光环 */
+  /**
+   * 磁吸瞄准辅助
+   *
+   * 旧版是"进入半径就硬拉 0.55"——目标边缘进出会让准星一抽一抽。
+   * 现在改成"满强度核心 + 平滑肩部"：
+   *  - 半径内 55% 的区域仍给足磁吸，手感跟旧版一样黏；
+   *  - 再往外线性收敛到 0，目标进出半径时没有跳变；
+   *  - 已锁定的目标有 1.25 倍优先权，避免两个等距目标之间来回闪；
+   *  - 只有吸附足够强（>0.55）才对外报告"已吸附"，落点光环才不会骗人。
+   */
   _applyAimAssist(host, vx, vy) {
     const gravity = this.dish.temp < 45 ? 19.5 : 15.2;
     const useDishOrigin =
@@ -1289,6 +1481,8 @@ export class GameEngine {
       (this.dish.onHostId === host.id || host.kind === 'steamer' || host.kind === 'kettle');
     const originLeafId = useDishOrigin ? this.dish.leafId : host.leafId;
     if (originLeafId === 'outer') {
+      this.assistPull = 0;
+      this.assistLockId = null;
       return { vx, vy, snapTargetId: null, landingLeafId: 'outer', landingX: 0, landingY: 0, hasSnap: false };
     }
 
@@ -1311,9 +1505,14 @@ export class GameEngine {
       }
     }
 
+    const ASSIST_RADIUS = 2.1;
+    const ASSIST_CORE = 0.55;   // 占半径 55% 之内是满强度核心，之外线性收敛到 0
+    const MAX_BLEND = 0.68;
+    const LOCK_BONUS = 1.25;
+
     let bestCand = null;
     let bestT = 0;
-    let bestDist = 1.25;
+    let bestPull = 0;
     for (let step = 2; step <= 26; step++) {
       const t = step * 0.052;
       const sx = ox + vx * t;
@@ -1321,42 +1520,67 @@ export class GameEngine {
       if (sy < 0 || sy > 23) continue;
       for (const c of candidates) {
         const d = Math.hypot(sx - c.x, sy - c.y);
-        if (d < bestDist) {
-          bestDist = d;
+        if (d >= ASSIST_RADIUS) continue;
+        let pull = Math.min(1, (1 - d / ASSIST_RADIUS) / ASSIST_CORE);
+        if (this.assistLockId === c.id) pull = Math.min(1.25, pull * LOCK_BONUS);
+        if (pull > bestPull) {
+          bestPull = pull;
           bestCand = c;
           bestT = t;
         }
       }
     }
 
-    if (bestCand && bestT > 0.1) {
+    if (bestCand && bestT > 0.1 && bestPull > 0.02) {
       const idealVx = (bestCand.x - ox) / bestT;
       const idealVy = (bestCand.y - oy + 0.5 * gravity * bestT * bestT) / bestT;
-      const blend = 0.55;
+      const blend = Math.min(0.85, MAX_BLEND * bestPull);
+      const nvx = THREE.MathUtils.lerp(vx, idealVx, blend);
+      const nvy = THREE.MathUtils.lerp(vy, idealVy, blend);
+      const snapped = bestPull > 0.55;
+      this.assistPull = bestPull;
+      this.assistLockId = bestCand.id;
+      // 落点按"混合后"的真实弹道算，光环不会画在打不到的地方
+      const landX = ox + nvx * bestT;
+      const landY = oy + nvy * bestT - 0.5 * gravity * bestT * bestT;
       return {
-        vx: THREE.MathUtils.lerp(vx, idealVx, blend),
-        vy: THREE.MathUtils.lerp(vy, idealVy, blend),
-        snapTargetId: bestCand.id,
+        vx: nvx,
+        vy: nvy,
+        snapTargetId: snapped ? bestCand.id : null,
         landingLeafId: originLeafId,
-        landingX: bestCand.x,
-        landingY: bestCand.y,
-        hasSnap: true,
+        landingX: landX,
+        landingY: landY,
+        hasSnap: snapped,
       };
     }
 
+    this.assistPull = 0;
+    this.assistLockId = null;
     return { vx, vy, snapTargetId: null, landingLeafId: originLeafId, landingX: ox + vx * 0.9, landingY: Math.max(0.25, oy + vy * 0.9 - 0.5 * gravity * 0.81), hasSnap: false };
   }
 
   _releaseChargedLaunch() {
     const host = this.getCurrentHost();
     const wasCharged = this.chargeTime;
+    const graceMark = this.dish.launchGrace;
     this.charging = false;
     this.rightMouseCharging = false;
     this.chargeTime = 0;
+    this.chargeRatio = 0;
     this.lockedAimTargetId = null;
     this._hideTrajectory();
 
-    if (this.actionCooldown > 0) return;
+    // 冷却期间按下的抛出不再被丢掉：把这一投的原样参数存起来，
+    // 冷却一结束立刻补发，玩家不会觉得自己"按空了"。
+    if (this.actionCooldown > 0) {
+      this.bufferedRelease = {
+        hostId: host.id,
+        steer: this.aimSteer,
+        charge: Math.max(0.22, wasCharged),
+        timer: 0.16,
+      };
+      return;
+    }
     this.usedKinds.add(host.kind);
     const computed = this._computeChargeVector(host);
     let vx = computed.vx;
@@ -1369,6 +1593,7 @@ export class GameEngine {
       vx *= 1.06;
       vy *= 1.07;
       this.dish.temp = Math.min(100, this.dish.temp + 8);
+      this.fovKick = -3.2;
       this.cb.onAudio?.('perfectRelay');
       const dWp = this._getDishWorldPos(this._v1);
       this._spawnParticles(dWp.x, dWp.y + 0.3, 14, SONG_PALETTE.gold, true, dWp.z + 0.3);
@@ -1499,6 +1724,9 @@ export class GameEngine {
       } else {
         this.bufferedLaunchTimer = 0.18;
       }
+    }
+    if (this.dish.launchGrace > 0.3 && this.dish.launchGrace !== graceMark && !this.dish.onHostId) {
+      this._onLaunchFeedback(host, wasCharged);
     }
   }
 
@@ -1808,6 +2036,8 @@ export class GameEngine {
 
     const defaultHostByFloor = { 1: 'steamer-1', 2: 'kettle-2', 3: 'official-3' };
     this.currentHostId = defaultHostByFloor[cp.floor] || 'steamer-1';
+    this.borderFlash = Math.max(this.borderFlash, 0.35);
+    this.cameraShake = Math.max(this.cameraShake, 0.12);
     this.cb.onAudio?.('fail');
     this._emitCommentary('reset', reason);
   }
@@ -1966,6 +2196,7 @@ export class GameEngine {
     this.cameraRef = camera;
     const dt = Math.max(0, Math.min(rawDt, 0.05));
     this.elapsed += dt;
+    this.syncLeafVisibility(dt);
 
     // 背景天灯、水波、导引香雾与 5 种动态衰减反馈
     if (this.worldRefs.skyMat) this.worldRefs.skyMat.uniforms.uTime.value = this.elapsed;
@@ -2050,6 +2281,7 @@ export class GameEngine {
       const revivedCount = Object.values(this.leavesMap).filter((l) => l.revived).length;
       const targetWarmth = (revivedCount / 4) * 0.75 + (this.audienceCount / 88) * 0.25;
       this.stageWarmth += (targetWarmth - this.stageWarmth) * Math.min(1, dt * 2.5);
+      this.grandTheater.setWarmth?.(this.stageWarmth, this.elapsed);
       this.grandTheater.theaterFillLight.intensity = 2.1 + revivedCount * 1.45;
       this._updateTheaterSnowAndWind(dt);
     }
@@ -2074,7 +2306,7 @@ export class GameEngine {
       this.revealTimer += dt;
       const p = THREE.MathUtils.clamp((this.revealTimer - 0.85) / 2.2, 0, 1);
       this.worldRefs.setBackdropOpacity?.(1 - p);
-      this.scene.fog.density = THREE.MathUtils.lerp(0.013, 0.0026, p);
+      this.scene.fog.density = THREE.MathUtils.lerp(0.0042, 0.0022, p);
       if (p > 0.15 && this.theaterWave === 0) {
         this.theaterWave = 1;
         this.worldRefs.setTheaterGatesOpen?.(true);
@@ -2156,14 +2388,39 @@ export class GameEngine {
       return;
     }
 
-    const simDt = this.bulletTime ? dt * 0.18 : dt;
+    // 子弹时间缓入缓出：进 0.08s、出 0.15s，没有"一刀切"的顿挫
+    const targetScale = this.bulletTime ? 0.16 : 1.0;
+    this.timeScale += (targetScale - this.timeScale) * Math.min(1, dt * (this.bulletTime ? 26 : 14));
+    if (Math.abs(this.timeScale - targetScale) < 0.004) this.timeScale = targetScale;
+    const simDt = dt * this.timeScale;
     this.idleTimer += dt;
     if (this.keys.size > 0 || this.pointerDown) this.idleTimer = 0;
 
     if (this.actionCooldown > 0) this.actionCooldown -= dt;
+    if (this.bufferedRelease) {
+      this.bufferedRelease.timer -= dt;
+      if (this.bufferedRelease.timer <= 0) {
+        this.bufferedRelease = null;
+      } else if (this.actionCooldown <= 0 && !this.charging && this.isInteractivePlay()) {
+        const pending = this.bufferedRelease;
+        this.bufferedRelease = null;
+        if (this.getCurrentHost().id === pending.hostId) {
+          // 还原这一投的蓄力与方向，重走整条出手流程——等价于原本那一掷
+          const savedSteer = this.aimSteer;
+          const savedCharge = this.chargeTime;
+          this.aimSteer = pending.steer;
+          this.chargeTime = pending.charge;
+          this.actionCooldown = 0;
+          this._releaseChargedLaunch();
+          this.chargeTime = savedCharge;
+          this.aimSteer = savedSteer;
+        }
+      }
+    }
     if (this.shockwaveCooldown > 0) this.shockwaveCooldown -= dt;
     if (this.pulleyDropCooldown > 0) this.pulleyDropCooldown -= dt;
-    if (this.bufferedLaunchTimer > 0) this.bufferedLaunchTimer = Math.max(0, this.bufferedLaunchTimer - dt);
+    if (this.bufferedLaunchTimer > 0) this.bufferedLaunchTimer = Math.max(0, this.bufferedLaunchTimer - dt * 0.6);
+    if (this.landPuffCooldown > 0) this.landPuffCooldown -= dt;
     if (this.waypointPingTimer > 0) this.waypointPingTimer = Math.max(0, this.waypointPingTimer - dt);
     if (this.hatch12Pulse > 0) this.hatch12Pulse = Math.max(0, this.hatch12Pulse - dt * 2.4);
     if (this.hatch23Pulse > 0) this.hatch23Pulse = Math.max(0, this.hatch23Pulse - dt * 2.4);
@@ -2231,24 +2488,42 @@ export class GameEngine {
       (this.state === 'playing' || this.coldGustTimer > 3.5);
 
     if (this.charging) {
-      this.chargeTime = Math.min(0.65, this.chargeTime + dt);
+      const prevChargeRatio = this.chargeRatio;
+      this.chargeTime = Math.min(0.60, this.chargeTime + dt);
+      this.chargeRatio = THREE.MathUtils.clamp((this.chargeTime - 0.05) / 0.50, 0, 1);
+      this.chargeTickTimer -= dt;
+      if (this.chargeTickTimer <= 0 && this.chargeRatio < 1) {
+        this.chargeTickTimer = 0.085;
+        this.cb.onAudio?.('chargeTick', this.chargeRatio);
+      }
+      if (prevChargeRatio < 1 && this.chargeRatio >= 1) {
+        this.chargeFullPulse = 0.18;
+        this.cb.onAudio?.('chargeFull');
+      }
+
       if (!this.rightMouseCharging) {
         let steerInput = 0;
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steerInput -= 1;
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steerInput += 1;
         if (steerInput !== 0) {
-          this.aimSteer = THREE.MathUtils.clamp(this.aimSteer + steerInput * 2.8 * dt, -1.25, 1.25);
+          this.aimSteer = THREE.MathUtils.clamp(this.aimSteer + steerInput * 3.4 * dt, -1.25, 1.25);
         }
+      } else {
+        // 鼠标甩动有噪声，先收一次再给弹道，准星就不会抖
+        this.aimSteer += (this.aimSteerTarget - this.aimSteer) * Math.min(1, dt * 22);
       }
       this._updateTrajectoryPreview(curHost);
     } else {
+      this.chargeRatio = 0;
       this._hideTrajectory();
     }
+    if (this.chargeFullPulse > 0) this.chargeFullPulse = Math.max(0, this.chargeFullPulse - dt);
 
     if (this.spirit.flying) {
-      this.spirit.t += dt * 8.5;
-      const p = Math.min(1, this.spirit.t);
-      const arc = Math.sin(p * Math.PI) * 1.65;
+      this.spirit.t += dt * 7.2;
+      const pRaw = Math.min(1, this.spirit.t);
+      const p = pRaw < 0.5 ? 4 * pRaw * pRaw * pRaw : 1 - Math.pow(-2 * pRaw + 2, 3) / 2;
+      const arc = Math.sin(pRaw * Math.PI) * 1.65;
       this.spirit.x = THREE.MathUtils.lerp(this.spirit.startX, this.spirit.endX, p);
       this.spirit.y = THREE.MathUtils.lerp(this.spirit.startY, this.spirit.endY, p) + arc;
       this.spirit.z = THREE.MathUtils.lerp(this.spirit.startZ, this.spirit.endZ, p);
@@ -2314,6 +2589,52 @@ export class GameEngine {
     this._syncVisuals(dt);
     this._updateCamera(dt, camera);
     this._syncHud();
+  }
+
+  /**
+   * 序幕时其余三折戏屏严格隐藏（绝不剧透）；揭幕后像卷轴一样自下而上"展开"。
+   */
+  syncLeafVisibility(dt) {
+    if (!this.screenSystem?.leaves) return;
+    const want = this.theaterWave >= 1 ? 1 : 0;
+    let i = 0;
+    for (const [leafId, leaf] of this.screenSystem.leaves) {
+      if (leafId === 'leaf-fanlou') {
+        leaf.leafGroup.visible = true;
+        continue;
+      }
+      if (leaf.unfold === undefined) leaf.unfold = 0;
+      if (dt <= 0) {
+        leaf.unfold = want;
+      } else if (want > leaf.unfold) {
+        leaf.unfoldDelay = (leaf.unfoldDelay ?? 0) + dt;
+        if (leaf.unfoldDelay > i * 0.16) leaf.unfold = Math.min(1, leaf.unfold + dt * 1.6);
+      } else if (want < leaf.unfold) {
+        leaf.unfold = Math.max(0, leaf.unfold - dt * 3);
+        leaf.unfoldDelay = 0;
+      }
+      const t = leaf.unfold;
+      const c1 = 1.70158;
+      const eased = t <= 0 ? 0 : t >= 1 ? 1 : 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      leaf.leafGroup.visible = t > 0.001;
+      leaf.leafGroup.scale.set(1, Math.max(0.001, eased), 1);
+      i++;
+    }
+  }
+
+  /** 失焦 / 切屏时把所有按住状态清空，避免"粘键" */
+  releaseAllInputs() {
+    this.keys.clear();
+    this.spaceDown = false;
+    this.pointerDown = false;
+    if (this.charging) {
+      this.charging = false;
+      this.rightMouseCharging = false;
+      this.chargeTime = 0;
+      this._hideTrajectory();
+    }
+    if (this.bulletTime) this.bulletTime = false;
+    if (this.dragState) this._finishActiveDrag();
   }
 
   _updateTheaterSnowAndWind(dt) {
@@ -2394,7 +2715,11 @@ export class GameEngine {
             ? this._v1.set(simX, simY, 0.8)
             : this.screenSystem.leafToWorld(simLeafId, simX, simY, 0.85, this._v1);
         dot.position.copy(wp);
-        dot.material.color.setHex(hasSnap ? 0x9cf0b5 : 0xffd35c);
+        // 蓄满转红、吸附转青绿，玩家不看 UI 也知道现在的状态
+        const dotColor = hasSnap ? 0x7fe8bf : this.chargeRatio > 0.96 ? 0xff8a5c : 0xffffff;
+        dot.material.color.setHex(dotColor);
+        const dotScale = 0.85 + this.chargeRatio * 0.35;
+        dot.scale.setScalar(dotScale * 0.42 * (1 - (i / this.trajectoryDots.length) * 0.4));
         dot.visible = true;
       }
     }
@@ -2405,8 +2730,14 @@ export class GameEngine {
         this.landingRingMesh.position.copy(ringWp);
         this.landingRingMesh.visible = true;
         this.landingRingMesh.rotation.z = this.elapsed * (hasSnap ? 4.2 : 1.5);
-        this.landingRingMesh.scale.setScalar(hasSnap ? 1.15 + Math.sin(this.elapsed * 10) * 0.1 : 0.85);
-        this.landingRingMesh.userData.outerMat.color.setHex(hasSnap ? 0x8be8a8 : 0xffd25a);
+        // 力度读得出来：环随蓄力变大，满蓄时炸一下
+        const baseScale = (hasSnap ? 1.15 : 0.85) + this.chargeRatio * 0.3;
+        const pulse = hasSnap ? Math.sin(this.elapsed * 10) * 0.1 : 0;
+        const full = this.chargeFullPulse > 0 ? (this.chargeFullPulse / 0.18) * 0.45 : 0;
+        this.landingRingMesh.scale.setScalar(baseScale + pulse + full);
+        this.landingRingMesh.userData.outerMat.color.setHex(
+          hasSnap ? 0x7fe8bf : this.chargeRatio > 0.96 ? 0xff8a5c : 0xfff0d0
+        );
       } else {
         this.landingRingMesh.visible = false;
       }
@@ -2613,7 +2944,9 @@ export class GameEngine {
         m.dir = 1;
       }
       m.mesh.position.x = m.x;
-      m.mesh.rotation.y = m.dir > 0 ? 0.5 : -0.5;
+      m.walkPhase = (m.walkPhase || 0) + dt * 8.5;
+      m.mesh.position.y = m.y + Math.abs(Math.sin(m.walkPhase)) * 0.07;
+      m.mesh.rotation.y += ((m.dir > 0 ? 0.5 : -0.5) - m.mesh.rotation.y) * Math.min(1, dt * 10);
       if (m.mesh.userData.visionCone) {
         m.mesh.userData.visionCone.rotation.z = m.dir > 0 ? 0 : Math.PI;
         m.mesh.userData.visionCone.material.opacity = 0.25;
@@ -2637,7 +2970,7 @@ export class GameEngine {
             m.mesh.userData.alertSigil.visible = true;
             m.mesh.userData.alertSigil.scale.setScalar(1 + Math.sin(this.elapsed * 22) * 0.2);
           }
-          if (m.alertTimer >= 0.28) {
+          if (m.alertTimer >= 0.42) {
             m.alertTimer = 0;
             const counterTool = this.vessels.find((v) => v.id === (m.floor === 1 ? 'kettle-1' : 'drum-2'));
             if (counterTool) counterTool.guidePulseTimer = 2.6;
@@ -2876,8 +3209,10 @@ export class GameEngine {
 
         const surfaceY = v.ly + v.height;
         const halfW = v.width * 0.56;
+        // 落点磁吸：盘沿多给 14% 的宽容度，差一点也接得住，
+        // 接住后再把菜拉回盘心，避免"贴着边站着"的尴尬手感。
         const onTopHit =
-          Math.abs(this.dish.x - v.lx) <= halfW &&
+          Math.abs(this.dish.x - v.lx) <= halfW * 1.14 &&
           this.dish.y >= surfaceY - 0.5 &&
           this.dish.y <= surfaceY + 0.55 &&
           this.dish.vy <= 1.6;
@@ -2932,6 +3267,9 @@ export class GameEngine {
             }
             if (this.dish.vy < -10.8 && v.kind !== 'acrobat' && this.state === 'playing') {
               this.dish.integrity = Math.max(30, this.dish.integrity - 6);
+              // 砸盘要有反馈：镜头一震，玩家才知道"这一下摔重了"
+              this.cameraShake = Math.max(this.cameraShake, 0.2);
+              this.hitstopTimer = Math.max(this.hitstopTimer, 0.03);
             } else if (this.dish.vy < -6 && v.kind === 'acrobat') {
               this.hitstopTimer = 0.035;
             }
@@ -2940,6 +3278,13 @@ export class GameEngine {
               this.dish.x = THREE.MathUtils.lerp(this.dish.x, v.lx, 0.45);
               this.dish.vx = 0;
             } else {
+              // 落在盘沿附近的，往盘心轻拉一把（最多 0.45），手感更"吸"
+              const offCenter = this.dish.x - v.lx;
+              const pullZone = halfW * 0.7;
+              if (Math.abs(offCenter) > pullZone) {
+                const sign = offCenter > 0 ? 1 : -1;
+                this.dish.x = v.lx + sign * Math.max(pullZone, Math.abs(offCenter) - 0.45);
+              }
               const tiltSlide = Math.abs(v.tilt) > 0.2 ? -v.tilt * 7.2 : 0;
               this.dish.vx = tiltSlide;
             }
@@ -2947,7 +3292,14 @@ export class GameEngine {
             this.dish.onHostId = v.id;
             if (prevOnHostId !== v.id) {
               this.lastCatchTime = this.elapsed;
-              this.dishSquash = 0.74;
+              this.dishSquash = 0.68;
+              v.actionPulse = Math.max(v.actionPulse, 0.6);
+              if (this.landPuffCooldown <= 0) {
+                this.landPuffCooldown = 0.12;
+                const cw = this._getDishWorldPos(this._v5);
+                this._spawnParticles(cw.x, cw.y - 0.1, 5, 0xfff6e5, false, cw.z + 0.3);
+                this.cb.onAudio?.('catch');
+              }
               if (this.bufferedLaunchTimer > 0 && v.id === this.currentHostId) {
                 this.bufferedLaunchTimer = 0;
                 this._releaseChargedLaunch();
@@ -3046,13 +3398,11 @@ export class GameEngine {
         const inHatchRect = fs.hatch && this.dish.x > fs.hatch.xMin && this.dish.x < fs.hatch.xMax;
         const hatchPassable = inHatchRect && fs.open > 0.65;
         if (!hatchPassable && this.dish.y > fs.y - 0.35 && this.dish.y < fs.y + 0.48 && this.dish.vy < 0) {
-          if (this.dish.vy < -12.5 && this.state === 'playing') {
-            this._respawnAtCheckpoint('险些砸碎温碗，退回本层灶台！');
-            return;
-          }
+          const impact = -this.dish.vy;
           this.dish.y = fs.y + 0.25;
-          this.dish.vy = Math.abs(this.dish.vy) * 0.24;
-          this.dish.vx *= 0.72;
+          if (impact > 3.0) this._onDishImpact(impact);
+          this.dish.vy = impact > 12.5 ? impact * 0.3 : impact * 0.22;
+          this.dish.vx *= 0.7;
         }
         // 自下而上撞到未打开的闸门底面 -> 弹回并点亮联动金绳
         if (inHatchRect && !hatchPassable && this.dish.vy > 0 && Math.abs(this.dish.y - (fs.y - 0.32)) < 0.45) {
@@ -3099,8 +3449,10 @@ export class GameEngine {
       // 其余三折屏风底板
       const minFloorY = this.dish.leafId === 'leaf-bianhe' ? 1.05 : 0.25;
       if (this.dish.y < minFloorY && this.dish.vy < 0) {
+        const impact = -this.dish.vy;
         this.dish.y = minFloorY;
-        this.dish.vy = Math.abs(this.dish.vy) * 0.28;
+        if (impact > 3.0) this._onDishImpact(impact);
+        this.dish.vy = impact * 0.28;
         this.dish.vx *= 0.78;
       }
 
@@ -3437,9 +3789,15 @@ export class GameEngine {
     const dishWp = this._getDishWorldPos(this._v1);
     this.dishMesh.position.copy(dishWp);
     this.dishMesh.rotation.z = THREE.MathUtils.clamp(-this.dish.vx * 0.04, -0.35, 0.35);
-    this.dishSquash += (1.0 - this.dishSquash) * Math.min(1, dt * 14);
-    const invSq = 1 / Math.sqrt(Math.max(0.5, this.dishSquash));
-    this.dishMesh.scale.set(invSq, this.dishSquash, invSq);
+    // 弹性回正（欠阻尼一点点，像黏土一样"啵"地弹回）
+    this.dishSquashVel = (this.dishSquashVel || 0) + (1.0 - this.dishSquash) * 260 * dt;
+    this.dishSquashVel *= Math.exp(-dt * 16);
+    this.dishSquash += this.dishSquashVel * dt;
+    const airStretch = !this.dish.onHostId ? Math.min(0.16, Math.abs(this.dish.vy) * 0.011) : 0;
+    const sqY = Math.max(0.5, this.dishSquash * (1 + airStretch));
+    const invSq = 1 / Math.sqrt(sqY);
+    this.dishMesh.scale.set(invSq, sqY, invSq);
+    this._updateDishTrail(dt, dishWp);
 
     const heatNorm = this.dish.temp / 100;
     this.dishMesh.userData.glowLight.intensity = 0.45 + heatNorm * 2.4;
@@ -3494,7 +3852,7 @@ export class GameEngine {
 
     // 3D 蓄力金朱圆环量规
     if (this.charging && this.isInteractivePlay()) {
-      const chargeRatio = THREE.MathUtils.clamp((this.chargeTime - 0.04) / 0.52, 0.05, 1);
+      const chargeRatio = Math.max(0.05, this.chargeRatio);
       this.chargeArcMesh.visible = true;
       this.chargeArcMesh.position.set(hostWp.x, hostWp.y + (host.isOuterRig ? 0 : host.height * 0.65), hostWp.z + 0.65);
       this.chargeArcMesh.scale.setScalar(0.85 + chargeRatio * 0.55);
@@ -3546,8 +3904,21 @@ export class GameEngine {
       v.actionPulse = Math.max(0, v.actionPulse - dt * 3.5);
       const isCur = v.id === this.currentHostId;
       const chargeCompress = isCur && this.charging ? -Math.min(0.22, this.chargeTime * 0.35) : 0;
-      const sq = 1 + v.actionPulse * 0.16 + chargeCompress;
+      const isPerson = v.kind === 'waiter' || v.kind === 'acrobat' || v.kind === 'official';
+      const breathe = isPerson ? Math.sin(this.elapsed * 2.4 + v.baseX * 0.7) * 0.014 : 0;
+      const sq = 1 + v.actionPulse * 0.16 + chargeCompress + breathe;
       v.mesh.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+      // 走路颠步（不颠正托着菜的那个）+ 蓄力时的器物颤动
+      if (!v.isOuterRig && v.id !== this.dish.onHostId && (v.kind === 'waiter' || v.kind === 'acrobat' || v.kind === 'official')) {
+        const spd = Math.abs(v.vx);
+        if (spd > 0.4) {
+          v.walkPhase = (v.walkPhase || 0) + dt * (7 + spd * 0.9);
+          v.mesh.position.y += Math.abs(Math.sin(v.walkPhase)) * Math.min(0.08, spd * 0.011);
+        }
+      }
+      if (isCur && this.charging) {
+        v.mesh.position.x += Math.sin(this.elapsed * 64) * this.chargeRatio * 0.028;
+      }
 
       if (v.kind === 'waiter' || v.kind === 'acrobat' || v.kind === 'iceSled' || v.kind === 'fireworkMortar') {
         v.mesh.rotation.z = THREE.MathUtils.clamp(-v.vx * 0.015, -0.14, 0.14);
@@ -3684,9 +4055,19 @@ export class GameEngine {
       }
     } else if (this.state === 'playing') {
       const host = this.getCurrentHost();
-      targetX = THREE.MathUtils.clamp((this.dish.x * 0.55 + host.lx * 0.45) * 0.42, -4.8, 4.8);
-      targetY = THREE.MathUtils.clamp(this.dish.y * 0.6 + host.ly * 0.4 + 2.2, 4.8, 17.6);
-      targetZ = this.bulletTime ? 20.8 : 19.6;
+      // 视点前引：用平滑过的菜速看向落点；在空中时镜头更跟菜，落地时兼顾宿主
+      const k = Math.min(1, dt * 5);
+      this.dishVelSmooth.x += (this.dish.vx - this.dishVelSmooth.x) * k;
+      this.dishVelSmooth.y += (this.dish.vy - this.dishVelSmooth.y) * k;
+      const airborne = !this.dish.onHostId;
+      const lead = this.bulletTime ? 0.06 : 0.17;
+      const wDish = airborne ? 0.72 : 0.55;
+      const fx = (this.dish.x + this.dishVelSmooth.x * lead) * wDish + host.lx * (1 - wDish);
+      const fy = (this.dish.y + this.dishVelSmooth.y * lead * 0.6) * wDish + host.ly * (1 - wDish);
+      const speed = Math.hypot(this.dishVelSmooth.x, this.dishVelSmooth.y);
+      targetX = THREE.MathUtils.clamp(fx * 0.45, -5.2, 5.2);
+      targetY = THREE.MathUtils.clamp(fy + 2.3, 4.8, 17.8);
+      targetZ = (this.bulletTime ? 21.4 : 19.4) + Math.min(2.2, speed * 0.1);
     } else if (this.state === 'reveal') {
       if (this.revealTimer < 0.85) {
         targetX = FLOOR_LAYOUT.goal.x - 0.55;
@@ -3738,28 +4119,61 @@ export class GameEngine {
       lookX = 0;
       lookY = 10.6;
     } else {
-      // Title 封面
-      targetX = 3.2 + Math.sin(this.elapsed * 0.22) * 1.2;
-      targetY = 10.6;
-      targetZ = 34.5;
+      // Title 封面：整栋楼 + 屋脊 + 一角晴空
+      targetX = -1.4 + Math.sin(this.elapsed * 0.22) * 1.4;
+      targetY = 12.4;
+      targetZ = 41.5 * aspectComp;
+      lookX = targetX * 0.6 + 2.2;
+      lookY = 12.2;
     }
 
-    const lerpRate = this.state === 'intro' ? 4.5 : this.state === 'reveal' ? 3.2 : 3.8;
-    camera.position.x += (targetX - camera.position.x) * Math.min(1, dt * lerpRate);
-    camera.position.y += (targetY - camera.position.y) * Math.min(1, dt * lerpRate);
-    camera.position.z += (targetZ - camera.position.z) * Math.min(1, dt * lerpRate);
+    if ((this.state === 'playing' || this.isInTheater()) && dt > 0) {
+      const tp = this.state === 'playing' ? [0.24, 0.2, 0.42] : [0.42, 0.38, 0.55];
+      camera.position.x = this._smoothDamp(camera.position.x, targetX, 'x', tp[0], dt);
+      camera.position.y = this._smoothDamp(camera.position.y, targetY, 'y', tp[1], dt);
+      camera.position.z = this._smoothDamp(camera.position.z, targetZ, 'z', tp[2], dt);
+    } else {
+      const lerpRate = this.state === 'intro' ? 4.5 : this.state === 'reveal' ? 3.2 : 3.8;
+      camera.position.x += (targetX - camera.position.x) * Math.min(1, dt * lerpRate);
+      camera.position.y += (targetY - camera.position.y) * Math.min(1, dt * lerpRate);
+      camera.position.z += (targetZ - camera.position.z) * Math.min(1, dt * lerpRate);
+      this.camVel.x = 0;
+      this.camVel.y = 0;
+      this.camVel.z = 0;
+    }
 
     let shakeX = 0;
     let shakeY = 0;
-    if (this.cameraShake > 0.005) {
-      shakeX = (Math.random() - 0.5) * this.cameraShake;
-      shakeY = (Math.random() - 0.5) * this.cameraShake;
-      this.cameraShake *= Math.max(0, 1 - dt * 12);
+    let shakeRoll = 0;
+    if (this.cameraShake > 0.004) {
+      // 用 trauma² 衰减：小抖动几乎看不见，大冲击才砸得出来；
+      // 位移按相机距离放大，剧场远景里也读得到；频率不同步的双正弦避免"电钻感"。
+      const sh = this.cameraShake * this.cameraShake;
+      const t = this.elapsed;
+      const n1 = Math.sin(t * 47.0) * 0.62 + Math.sin(t * 91.0 + 1.7) * 0.38;
+      const n2 = Math.cos(t * 39.0 + 0.6) * 0.62 + Math.cos(t * 83.0 + 2.9) * 0.38;
+      const distScale = Math.max(0.8, Math.abs(camera.position.z) / 22);
+      shakeX = n1 * sh * 2.6 * distScale;
+      shakeY = n2 * sh * 2.0 * distScale;
+      shakeRoll = n2 * sh * 0.055;
+      this.cameraShake *= Math.exp(-dt * 8.5);
     }
 
     const lx = (lookX !== null ? lookX : camera.position.x * 0.75) + shakeX;
     const ly = (lookY !== null ? lookY : camera.position.y - 0.5) + shakeY;
     camera.lookAt(lx, ly, 0);
+    if (shakeRoll !== 0) camera.rotation.z += shakeRoll;
+
+    // FOV 冲击：完美接力等瞬间轻轻推一下镜头，退出时平滑收回
+    if (this.baseFov <= 0) this.baseFov = camera.fov;
+    if (this.fovKick !== 0 || Math.abs(camera.fov - this.baseFov) > 0.02) {
+      const wantFov = this.baseFov + this.fovKick;
+      camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 8);
+      if (Math.abs(camera.fov - wantFov) < 0.02) camera.fov = wantFov;
+      camera.updateProjectionMatrix();
+      this.fovKick *= Math.exp(-dt * 7);
+      if (Math.abs(this.fovKick) < 0.02) this.fovKick = 0;
+    }
   }
 
   _syncHud() {

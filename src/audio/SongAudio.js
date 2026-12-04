@@ -118,8 +118,9 @@ export class SongAudio {
     const pickNote = () => this.pentatonic[Math.floor(Math.random() * this.pentatonic.length)];
 
     if (kind === 'bulletEnter') {
-      this._pluck(820, 0.08, 0.14, 'square');
-      this._pluck(330, 0.18, 0.1, 'sine');
+      this._pluck(660, 0.1, 0.09, 'triangle');
+      this._pluck(330, 0.22, 0.08, 'sine');
+      this._whoosh(0.28, 2400, 500, 0.05);
     } else if (kind === 'dash') {
       this._pluck(pickNote(), 0.22, 0.12, 'triangle');
     } else if (kind === 'possess') {
@@ -202,6 +203,54 @@ export class SongAudio {
     } else if (kind === 'guidePing') {
       this._pluck(659.25, 0.22, 0.1, 'sine');
       setTimeout(() => this._pluck(987.77, 0.28, 0.09, 'triangle'), 55);
+    } else if (kind === 'catch') {
+      // 木托盘接住：一声短促木响 + 低音"噗"
+      this._pluck(392.0, 0.1, 0.09, 'triangle');
+      this._pluck(196.0, 0.14, 0.07, 'sine', 150);
+      this._noiseBurst(0.05, 900, 0.06, 1.6);
+    } else if (kind === 'land') {
+      this._noiseBurst(0.07, 520, 0.08, 1.2);
+      this._pluck(140, 0.12, 0.08, 'sine', 90);
+    } else if (kind === 'splat') {
+      this._noiseBurst(0.18, 380, 0.16, 0.9);
+      this._pluck(120, 0.22, 0.13, 'sine', 55);
+    } else if (kind === 'launch') {
+      const full = Number(param) > 0;
+      this._whoosh(full ? 0.3 : 0.2, 500, full ? 3200 : 2200, full ? 0.11 : 0.07);
+      this._pluck(full ? 523.25 : 392.0, 0.12, 0.07, 'triangle', full ? 784 : 523);
+    } else if (kind === 'chargeTick') {
+      const r = Math.max(0, Math.min(1, Number(param) || 0));
+      this._pluck(392 + r * 560, 0.05, 0.032, 'sine');
+    } else if (kind === 'chargeFull') {
+      this._pluck(1046.5, 0.18, 0.08, 'triangle');
+      setTimeout(() => this._pluck(1568, 0.16, 0.05, 'sine'), 35);
     }
+  }
+
+  /** 风声扫频（出手 / 入子弹时间） */
+  _whoosh(dur = 0.25, fromFreq = 600, toFreq = 2400, vol = 0.08) {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const bufSize = Math.max(256, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      const t = i / bufSize;
+      data[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.4;
+    const t0 = ctx.currentTime;
+    filter.frequency.setValueAtTime(fromFreq, t0);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, toFreq), t0 + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = vol;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
   }
 }

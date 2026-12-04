@@ -7,46 +7,67 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import { buildFanlouWorld } from './world/FanlouBuilder.js';
 import { GameEngine } from './game/GameEngine.js';
-import { DualWatercolorShader } from './shaders/DualStylePass.js';
+import { InkPrintShader, NormalDepthPass, tagFxLayers } from './art/InkPrintPass.js';
+import { updateKitTime } from './art/ClayKit.js';
+import { updateClayUniforms } from './world/ClayMaterial.js';
 import { TheaterScript } from './theater/TheaterScript.js';
 import { SongAudio } from './audio/SongAudio.js';
 import { WordlessGuide } from './ui/WordlessGuide.js';
 
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const MAX_PIXEL_RATIO = Math.min(window.devicePixelRatio || 1, 1.6);
+let pixelRatio = MAX_PIXEL_RATIO;
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+// Neutral 色调映射比 ACES 更能保住黏土与绢本设色的饱和度
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f1724);
-scene.fog = new THREE.FogExp2(0x0f1724, 0.013);
+scene.background = new THREE.Color(0xbfe2ef);
+scene.fog = new THREE.FogExp2(0xd6ebf3, 0.0042);
 
-const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 220);
+const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 260);
 camera.position.set(3.2, 10.6, 34.5);
+camera.layers.enable(2);
 
 const fanlouRefs = buildFanlouWorld(scene, scene);
 
-// 后处理管线：Render -> 半分辨率柔和灯火辉光 -> 双态水墨宣纸涟漪 Shader -> Output
-const composer = new EffectComposer(renderer);
+// 成片管线：法线深度预渲染 -> 场景 -> 半分辨率灯火辉光 -> 色调映射 -> 绘本墨线 × 孔版颗粒
+const composer = new EffectComposer(
+  renderer,
+  new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
+);
+composer.setPixelRatio(pixelRatio);
+composer.setSize(window.innerWidth, window.innerHeight);
+const normalDepthPass = new NormalDepthPass(scene, camera);
+composer.addPass(normalDepthPass);
 composer.addPass(new RenderPass(scene, camera));
-
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(Math.floor(window.innerWidth * 0.5), Math.floor(window.innerHeight * 0.5)),
-  0.34,
-  0.52,
-  0.84
+  0.26,
+  0.55,
+  0.9
 );
 composer.addPass(bloomPass);
-
-const dualStylePass = new ShaderPass(DualWatercolorShader);
-dualStylePass.uniforms.uResolution.value.set(window.innerWidth, window.innerHeight);
-composer.addPass(dualStylePass);
-
 composer.addPass(new OutputPass());
+const inkPass = new ShaderPass(InkPrintShader);
+inkPass.uniforms.tNormal.value = normalDepthPass.target.texture;
+inkPass.uniforms.tDepth.value = normalDepthPass.target.depthTexture;
+inkPass.uniforms.cameraNear.value = camera.near;
+inkPass.uniforms.cameraFar.value = camera.far;
+composer.addPass(inkPass);
+
+function syncInkResolution() {
+  const w = Math.floor(window.innerWidth * pixelRatio);
+  const h = Math.floor(window.innerHeight * pixelRatio);
+  inkPass.uniforms.uResolution.value.set(w, h);
+  inkPass.uniforms.uLineScale.value = THREE.MathUtils.clamp(h / 820, 1.0, 2.4);
+}
+syncInkResolution();
 
 const hud = document.getElementById('hud');
 const floorRail = document.getElementById('floor-rail');
@@ -129,6 +150,7 @@ const engine = new GameEngine(scene, fanlouRefs, {
       tempValEl.textContent = `${temp}°`;
       tempValEl.classList.toggle('cold', temp < 45);
       tempBarEl.style.width = `${temp}%`;
+      tempBarEl.classList.toggle('cold', temp < 45);
     }
 
     for (const dot of floorDots) {
@@ -177,6 +199,10 @@ const engine = new GameEngine(scene, fanlouRefs, {
   },
 });
 
+// 特效类物体（粒子 / 光晕 / 拾取盒 / 透明特效）不参与描边与 AO
+tagFxLayers(scene);
+engine.raycaster.layers.enableAll();
+
 function beginAdventure() {
   titleOverlay.classList.add('hidden');
   theaterHud.classList.add('hidden');
@@ -185,6 +211,7 @@ function beginAdventure() {
   wordlessGuide.hideTheaterStrip();
   wordlessGuide.setTheaterUnlocked(false);
   wordlessGuide.close();
+  audio.play('bulletEnter');
   engine.startIntro();
 }
 
@@ -232,12 +259,16 @@ muteBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.repeat && (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'KeyJ')) {
+    e.preventDefault();
+    return;
+  }
   if (e.code === 'Escape' && wordlessGuide.isOpen) {
     wordlessGuide.close();
     return;
   }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   if (e.code === 'Space') {
-    e.preventDefault();
     if (wordlessGuide.isOpen) {
       wordlessGuide.close();
       return;
@@ -252,6 +283,10 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   engine.onKeyUp(e.code);
+});
+
+window.addEventListener('blur', () => {
+  engine.releaseAllInputs?.();
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -277,31 +312,39 @@ window.addEventListener('pointerup', (e) => {
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-window.addEventListener('resize', () => {
+function applySize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(w, h);
+  composer.setPixelRatio(pixelRatio);
   composer.setSize(w, h);
   bloomPass.resolution.set(Math.floor(w * 0.5), Math.floor(h * 0.5));
-  dualStylePass.uniforms.uResolution.value.set(w, h);
-});
+  syncInkResolution();
+}
+window.addEventListener('resize', applySize);
 
-// 预热编译全剧场所有 WebGL Shader，彻底消除揭晓大剧场瞬间卡顿
+// 预热编译全剧场所有 Shader，彻底消除揭晓大剧场瞬间卡顿
 engine.grandTheater.root.visible = true;
+for (const leaf of engine.screenSystem.leaves.values()) leaf.leafGroup.visible = true;
 renderer.compile(scene, camera);
 engine.grandTheater.root.visible = false;
+engine.syncLeafVisibility?.();
 
 // 暴露只读调试句柄以便浏览器内端到端检验（非游玩路径）
 window.__FANLOU_ENGINE__ = engine;
+window.__FANLOU_DEBUG__ = { renderer, composer, inkPass, camera, scene, getPixelRatio: () => pixelRatio };
 
 const qaStage = new URLSearchParams(window.location.search).get('qa');
 if (qaStage) {
   titleOverlay.classList.add('hidden');
   hud.classList.remove('hidden');
   commentaryFeed.classList.remove('hidden');
-  if (qaStage === 'reveal') {
+  if (qaStage === 'play') {
+    engine.resetGame('playing');
+  } else if (qaStage === 'reveal') {
     engine.resetGame('playing');
     engine.dish.x = 8.7;
     engine.dish.y = 15.6;
@@ -346,21 +389,48 @@ if (qaStage) {
   }
 }
 
+// 自适应分辨率：连续 2 秒超过 19ms/帧就降一档，保证手感优先
+const perf = { acc: 0, frames: 0, cooldown: 3 };
+function adaptQuality(rawDt) {
+  perf.acc += rawDt;
+  perf.frames += 1;
+  perf.cooldown -= rawDt;
+  if (perf.acc >= 2.0) {
+    const avg = perf.acc / perf.frames;
+    perf.acc = 0;
+    perf.frames = 0;
+    if (perf.cooldown <= 0 && avg > 0.019 && pixelRatio > 0.85) {
+      pixelRatio = Math.max(0.85, pixelRatio - 0.2);
+      perf.cooldown = 4;
+      applySize();
+    } else if (perf.cooldown <= 0 && avg < 0.0125 && pixelRatio < MAX_PIXEL_RATIO - 0.01) {
+      pixelRatio = Math.min(MAX_PIXEL_RATIO, pixelRatio + 0.1);
+      perf.cooldown = 6;
+      applySize();
+    }
+  }
+}
+
 let prevTime = performance.now();
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.max(0, (now - prevTime) / 1000);
+  const rawDt = Math.max(0, (now - prevTime) / 1000);
   prevTime = now;
+  const dt = Math.min(rawDt, 0.05);
+  if (rawDt < 0.25) adaptQuality(rawDt);
 
   engine.update(dt, camera);
+  updateClayUniforms(engine.elapsed);
+  updateKitTime(engine.elapsed);
 
-  dualStylePass.uniforms.uInkMix.value = engine.inkMix;
-  dualStylePass.uniforms.uTime.value = engine.elapsed;
-  dualStylePass.uniforms.uHeatNorm.value = engine.dish.temp / 100;
-  dualStylePass.uniforms.uRippleCenter.value.copy(engine.rippleCenter);
-  dualStylePass.uniforms.uBorderFlash.value = engine.borderFlash;
-  dualStylePass.uniforms.uStageWarmth.value = engine.stageWarmth;
+  const u = inkPass.uniforms;
+  u.uInkMix.value = engine.inkMix;
+  u.uTime.value = engine.elapsed;
+  u.uHeatNorm.value = engine.dish.temp / 100;
+  u.uRippleCenter.value.copy(engine.rippleCenter);
+  u.uBorderFlash.value = engine.borderFlash;
+  u.uStageWarmth.value = engine.stageWarmth;
 
-  composer.render();
+  composer.render(dt);
 }
 requestAnimationFrame(animate);
