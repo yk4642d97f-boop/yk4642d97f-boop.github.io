@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>熱菜不能涼 · 大宋樊樓急遞</title>
+  <link rel="stylesheet" href="./src/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 极简局内 HUD：序幕仅显示温度条 + 楼层印点；拉远揭露剧场后渐显四折戏牌与看客数 -->
+    <div id="hud" class="hidden">
+      <div class="temp-minimal">
+        <div class="temp-brush-track">
+          <div id="temp-bar-fill" class="temp-brush-fill"></div>
+        </div>
+        <span id="temp-value" class="temp-num">96°</span>
+      </div>
+
+      <nav id="floor-rail" class="floor-rail" aria-label="楼层">
+        <span class="floor-dot" data-floor="3">三</span>
+        <span class="floor-dot" data-floor="2">二</span>
+        <span class="floor-dot active" data-floor="1">一</span>
+      </nav>
+
+      <!-- 剧场模式顶部居中戏牌与看客印记（序幕时严格隐藏，绝不剧透） -->
+      <div id="theater-hud" class="theater-hud hidden">
+        <div class="leaf-plaques" aria-label="四折戏屏">
+          <span class="leaf-badge lit" data-leaf="leaf-fanlou">樊樓</span>
+          <span class="leaf-badge" data-leaf="leaf-bianhe">冰渡</span>
+          <span class="leaf-badge locked" data-leaf="leaf-jiguan">機關</span>
+          <span class="leaf-badge locked" data-leaf="leaf-dengshi">魚龍</span>
+        </div>
+        <div class="audience-badge">
+          <span class="audience-icon">客</span>
+          <span id="audience-count">0 / 88</span>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button id="btn-guide" class="circle-btn" aria-label="画卷导引">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="5" width="16" height="14" rx="2"></rect>
+            <line x1="7" y1="3.5" x2="7" y2="20.5"></line>
+            <line x1="17" y1="3.5" x2="17" y2="20.5"></line>
+            <path d="M10,12 Q12,9 14,12" stroke="#ffd66b"></path>
+          </svg>
+        </button>
+        <button id="btn-mute" class="circle-btn" aria-label="音效开关">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path class="snd-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+        </button>
+        <button id="btn-restart" class="circle-btn" aria-label="重开本局">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="1 4 1 10 7 10"></polyline>
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 破框连击 / 鱼龙连点朱砂印章 -->
+      <div id="combo-stamp" class="combo-stamp hidden"></div>
+
+      <!-- 无字剧场三联符（操作后自动淡隐） -->
+      <div id="theater-guide-strip" class="theater-guide-strip hidden"></div>
+    </div>
+
+    <!-- 宋式丝帛无字手卷引导容器 -->
+    <div id="guide-scroll-root"></div>
+
+    <!-- 古籍眉批式精炼浮条（最多同时 1 条） -->
+    <aside id="commentary-feed" class="commentary-feed hidden" aria-live="polite"></aside>
+
+    <!-- 极简留白竖排封面（全屏透出 3D 樊楼夜景与汴河倒影） -->
+    <section id="title-overlay" class="title-stage">
+      <div class="title-composition">
+        <h1 class="vertical-title">熱菜不能涼</h1>
+        <button id="btn-start" class="seal-start-btn" aria-label="开灶送菜">開竈</button>
+        <button id="btn-title-guide" class="circle-btn title-guide-btn" aria-label="画卷导引">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="5" width="16" height="14" rx="2"></rect>
+            <line x1="7" y1="3.5" x2="7" y2="20.5"></line>
+            <line x1="17" y1="3.5" x2="17" y2="20.5"></line>
+            <path d="M10,12 Q12,9 14,12" stroke="#ffd66b"></path>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- 终局古籍戏单题跋卡 -->
+    <section id="ending-overlay" class="overlay hidden">
+      <div class="scroll-panel ending-panel">
+        <div id="ending-seal" class="seal-mark">滿堂<br/>大彩</div>
+        <h2 id="ending-title">四屏合卷，一碗热菜暖透百年戏台</h2>
+        <p id="ending-story" class="story-lead"></p>
+        <div class="ending-stats" id="ending-stats"></div>
+        <blockquote id="ending-poem" class="ending-poem"></blockquote>
+        <div class="btn-row">
+          <button id="btn-replay" class="primary-btn">重开大幕</button>
+          <button id="btn-ending-close" class="secondary-btn">留步赏戏</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
