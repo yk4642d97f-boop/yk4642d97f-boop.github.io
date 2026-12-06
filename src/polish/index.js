@@ -17,6 +17,7 @@ import { EventBus, Settings, reportError, errorCount, clamp, smoothstep, pentaFr
 import { SoundEngine } from './audio/SoundEngine.js';
 import { ksBuffer, clapsBuffer } from './audio/Voices.js';
 import { MusicDirector } from './audio/MusicDirector.js';
+import { THEATER_CHORUS_POS } from './audio/Scores.js';
 import { SfxDesigner } from './audio/SfxDesigner.js';
 import { Ambience } from './audio/Ambience.js';
 import { WorldFx } from './fx/WorldFx.js';
@@ -98,7 +99,9 @@ function install({ engine, debug }) {
   //    就会叠成一下明显的卡顿。这里趁标题画面闲着，把五声音阶全音域的四种拨弦和喝彩声提前烤好（分帧，绝不阻塞）。——
   if (audioOk) {
     const jobs = [];
-    for (const kind of ['zheng', 'qin', 'pipa', 'ruan']) {
+    // 扬琴（时代曲乐队里那台"走了音的酒吧钢琴"）先烤：封面一响就要用；D3–D7 五声全音域，半音外的蓝调音借最近一根变速
+    for (let idx = -5; idx <= 15; idx++) jobs.push(() => ksBuffer(sound, 'yangqin', pentaFreq(idx)));
+    for (const kind of ['ruan', 'pipa', 'zheng', 'qin']) {
       for (let idx = -10; idx <= 22; idx++) jobs.push(() => ksBuffer(sound, kind, pentaFreq(idx)));
     }
     jobs.push(() => clapsBuffer(sound));
@@ -233,13 +236,22 @@ function install({ engine, debug }) {
         }
         break;
       case 'reveal':
+        // 揭幕：大锣涌上来、二胡拉《月光谣》头一句；剧场音乐等这一句唱完、从第三小节接着往下奏
         music.setCue(null);
         music.stinger('reveal');
-        music.setCue('theater', 3.4);
         break;
       case 'theater_wave1':
       case 'theater_wave2':
-        if (music.cueName !== 'theater' && !music._pendingCue) music.setCue('theater');
+        if (music.cueName !== 'theater' && !music._pendingCue) {
+          if (prev === 'reveal') music.setCue('theater', music.holdLeft(), music.revealStartPos());
+          else if (prev === 'dragon') music.setCue('theater', 0.4, THEATER_CHORUS_POS);
+          else music.setCue('theater');
+        }
+        break;
+      case 'dragon':
+        // 点睛：剧场音乐先断（让龙吟喘口气），龙吟之后《闹龙》起；万一没有龙吟，2.4 秒后自己起
+        music.setCue(null);
+        music.setCue('dragon', 2.4);
         break;
       case 'finale':
         music.setCue('finale');
@@ -253,6 +265,17 @@ function install({ engine, debug }) {
       default:
         break;
     }
+  }
+
+  /** 画中取楼：楼被拎出去多远（0..1）。主线程若给了 moonWindow.pullProgress 就用它，否则按提手到缝的距离自己算 */
+  const pullTmp = new THREE.Vector3();
+  function pullProgress(mw) {
+    if (!mw) return 0;
+    if (typeof mw.pullProgress === 'number' && Number.isFinite(mw.pullProgress)) return clamp(mw.pullProgress, 0, 1);
+    if (mw.state === 'settle') return 1;
+    if (mw.state !== 'drag' || !mw.drag?.handle || typeof mw._gapAnchor !== 'function') return 0;
+    const gap = mw._gapAnchor(pullTmp);
+    return clamp(1 - mw.drag.handle.distanceTo(gap) / Math.max(1, mw.drag.startDist || 1), 0, 1);
   }
 
   let lastSnap = null;
@@ -283,6 +306,8 @@ function install({ engine, debug }) {
     }
 
     if (music) {
+      const mw = engine.moonWindow;
+      const mwState = mw?.state || 'off';
       music.update(dt, {
         floor: s.floor,
         tier: s.tier,
@@ -291,6 +316,12 @@ function install({ engine, debug }) {
         bullet: s.bullet,
         guide: s.guide || ui.settingsOpen ? 1 : 0,
         piying: engine.shadowPlay?.active ? 1 : 0,
+        // 镜头推进月洞那几秒：乐队像隔着一层绢，画里传出八音盒
+        painting: s.scene !== 'theater' ? 0 : mwState === 'zoom' ? clamp(mw.cam?.w ?? 1, 0, 1) : mwState === 'entering' ? 0.5 : mwState === 'inside' ? 0.3 : 0,
+        pullState: mwState,
+        pull: pullProgress(mw),
+        woke: Boolean(engine.studyFinale?.woke),
+        dragon: s.state === 'dragon',
       });
     }
     sfx?.update(dt, s);
@@ -521,6 +552,14 @@ function install({ engine, debug }) {
     ui.onSfx(kind, param);
     pad.onSfx(kind, param);
     feelFor(kind, param);
+  });
+  // 游戏事件 → 音乐的"时刻"（月满跳副歌、画落位乐队齐奏、秀才醒谢幕曲转暖……）；重屏里也要听
+  bus.on('sfx', (kind, param) => {
+    try {
+      music?.onEvent(kind, param);
+    } catch (err) {
+      reportError('music', err);
+    }
   });
   bus.on('fx:firework', (phase, x01, size) => {
     sfx?.firework(phase, x01, size);

@@ -31,65 +31,249 @@ function smoother(t) {
 }
 
 function nightGardenTexture() {
+  // 墙外的雪夜小园。贴图 46×18 挂在后墙后 3.1 处；按案上戏机位算过：
+  //   月洞门里看见的是 u≈0.10–0.25、v(自上)≈0.45–0.82 一块；冰裂纹窗里看见的是 u≈0.73–0.85、v≈0.41–0.71 一块。
+  // 所以：窗里是一轮满月（醒来时一抬头，月正在窗里）和几竿雪竹；门里是红梅、太湖石、石灯笼和雪地。
+  const W = 2048;
+  const H = 800;
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 512;
+  c.width = W;
+  c.height = H;
   const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#16224f');
-  grad.addColorStop(0.7, '#2b3f7a');
-  grad.addColorStop(1, '#556aa0');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 1024, 512);
-  // 月
-  g.fillStyle = '#fff4cf';
-  g.beginPath();
-  g.arc(250, 190, 52, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = 'rgba(34,48,94,0.9)';
-  g.lineWidth = 4;
-  g.stroke();
-  // 雪覆远山
-  g.fillStyle = '#7f95c4';
-  g.beginPath();
-  g.moveTo(0, 420);
-  for (let x = 0; x <= 1024; x += 32) g.lineTo(x, 380 + Math.sin(x * 0.011) * 34 + Math.sin(x * 0.037) * 12);
-  g.lineTo(1024, 512);
-  g.lineTo(0, 512);
-  g.fill();
-  g.fillStyle = '#e9f0fb';
-  g.beginPath();
-  g.moveTo(0, 470);
-  for (let x = 0; x <= 1024; x += 32) g.lineTo(x, 450 + Math.sin(x * 0.019 + 1.0) * 14);
-  g.lineTo(1024, 512);
-  g.lineTo(0, 512);
-  g.fill();
-  // 墨梅一枝
-  g.strokeStyle = '#2a2033';
-  g.lineWidth = 7;
-  g.lineCap = 'round';
-  g.beginPath();
-  g.moveTo(80, 512);
-  g.quadraticCurveTo(140, 380, 300, 330);
-  g.quadraticCurveTo(360, 312, 420, 250);
-  g.stroke();
-  g.lineWidth = 4;
-  g.beginPath();
-  g.moveTo(230, 350);
-  g.quadraticCurveTo(250, 300, 236, 262);
-  g.stroke();
-  for (const [x, y] of [[300, 326], [240, 270], [410, 256], [350, 300], [180, 400], [265, 345]]) {
-    g.fillStyle = '#f2849a';
+  let s = 97;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  const INK = '#22305e';
+  const line = (lw = 3, col = INK, a = 1) => {
+    g.save();
+    g.globalAlpha = a;
+    g.strokeStyle = col;
+    g.lineWidth = lw;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.stroke();
+    g.restore();
+  };
+  const glow = (x, y, r, col) => {
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, col);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+    g.restore();
+  };
+  // 天：上深下浅，近地平线泛一点月光的青
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#121c48');
+  sky.addColorStop(0.45, '#26397a');
+  sky.addColorStop(0.72, '#5a74b0');
+  sky.addColorStop(1, '#8fa4cf');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 220; i++) {
+    g.fillStyle = `rgba(255,248,220,${0.3 + rnd() * 0.5})`;
     g.beginPath();
-    g.arc(x, y, 9, 0, Math.PI * 2);
+    g.arc(rnd() * W, rnd() * H * 0.6, 0.8 + rnd() * 1.6, 0, Math.PI * 2);
     g.fill();
-    g.fillStyle = '#fff2c4';
+  }
+  // 满月（窗里）
+  const mx = W * 0.795;
+  const my = H * 0.5;
+  glow(mx, my, 230, 'rgba(255,240,200,0.55)');
+  g.fillStyle = '#fff6d6';
+  g.beginPath();
+  g.arc(mx, my, 70, 0, Math.PI * 2);
+  g.fill();
+  for (let i = 0; i < 6; i++) {
+    g.fillStyle = `rgba(214,196,150,${0.18 + rnd() * 0.12})`;
     g.beginPath();
-    g.arc(x, y, 3, 0, Math.PI * 2);
+    g.ellipse(mx + (rnd() - 0.5) * 70, my + (rnd() - 0.5) * 70, 10 + rnd() * 16, 7 + rnd() * 10, rnd() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.beginPath();
+  g.arc(mx, my, 70, 0, Math.PI * 2);
+  line(3, 'rgba(190,150,80,0.8)');
+  // 一缕薄云掠过月下
+  const cg = g.createLinearGradient(mx - 220, 0, mx + 220, 0);
+  cg.addColorStop(0, 'rgba(255,255,255,0)');
+  cg.addColorStop(0.5, 'rgba(240,244,255,0.45)');
+  cg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = cg;
+  g.beginPath();
+  g.ellipse(mx, my + 52, 220, 12, 0, 0, Math.PI * 2);
+  g.fill();
+  // 远处一排积雪的屋脊（园墙外的邻家）
+  g.fillStyle = '#3a4f88';
+  g.beginPath();
+  g.moveTo(0, H * 0.74);
+  for (let x = 0; x <= W; x += 120) {
+    const top = H * (0.66 + (Math.sin(x * 0.013) * 0.5 + 0.5) * 0.04);
+    g.lineTo(x, top + 18);
+    g.quadraticCurveTo(x + 60, top - 6, x + 120, top + 18);
+  }
+  g.lineTo(W, H);
+  g.lineTo(0, H);
+  g.closePath();
+  g.fill();
+  line(2.4);
+  for (let x = 0; x <= W; x += 120) {
+    const top = H * (0.66 + (Math.sin(x * 0.013) * 0.5 + 0.5) * 0.04);
+    g.fillStyle = '#eef3fb';
+    g.beginPath();
+    g.moveTo(x + 6, top + 14);
+    g.quadraticCurveTo(x + 60, top - 10, x + 114, top + 14);
+    g.quadraticCurveTo(x + 60, top + 4, x + 6, top + 14);
+    g.fill();
+  }
+  // 园墙（白粉墙、黛瓦顶，压一道雪）
+  g.fillStyle = '#e8ecf4';
+  g.fillRect(0, H * 0.74, W, H * 0.08);
+  g.fillStyle = '#2c3a6a';
+  g.fillRect(0, H * 0.735, W, 12);
+  g.fillStyle = '#fbfcff';
+  g.fillRect(0, H * 0.728, W, 7);
+  // 雪地
+  const snow = g.createLinearGradient(0, H * 0.8, 0, H);
+  snow.addColorStop(0, '#dfe7f6');
+  snow.addColorStop(1, '#c9d5ec');
+  g.fillStyle = snow;
+  g.fillRect(0, H * 0.8, W, H * 0.2);
+  // —— 月洞门里：太湖石 + 红梅 + 石灯笼 ——
+  // 太湖石（瘦、皱、漏、透）
+  // 太湖石（瘦、皱、漏、透）：小一点、偏到门洞右下，只开一个斜斜的"漏"——别开成两只眼睛
+  const rx = W * 0.225;
+  const ry = H * 0.81;
+  g.save();
+  g.translate(rx, ry);
+  g.scale(0.72, 0.72);
+  g.beginPath();
+  g.moveTo(-60, 0);
+  g.bezierCurveTo(-96, -110, -18, -150, -40, -224);
+  g.bezierCurveTo(-26, -292, 54, -270, 34, -196);
+  g.bezierCurveTo(96, -150, 40, -70, 74, 0);
+  g.closePath();
+  g.fillStyle = '#8b98b8';
+  g.fill();
+  line(3.4);
+  // 皱：几道顺势的淡墨
+  for (const [x0, y0, x1, y1] of [[-30, -40, -6, -120], [10, -150, 30, -210], [-44, -170, -20, -240], [30, -60, 50, -110]]) {
+    g.beginPath();
+    g.moveTo(x0, y0);
+    g.quadraticCurveTo((x0 + x1) / 2 + 12, (y0 + y1) / 2, x1, y1);
+    line(2, INK, 0.45);
+  }
+  g.beginPath();
+  g.ellipse(18, -128, 9, 22, 0.55, 0, Math.PI * 2);
+  g.fillStyle = '#2a3866';
+  g.fill();
+  line(2);
+  g.fillStyle = '#f6f9ff';
+  g.beginPath();
+  g.ellipse(-4, -262, 44, 12, -0.3, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  // 红梅：从左下伸出，横过门洞
+  const branch = (x, y, a, len, wdt, depth) => {
+    const x2 = x + Math.cos(a) * len;
+    const y2 = y + Math.sin(a) * len;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo((x + x2) / 2 + (rnd() - 0.5) * len * 0.4, (y + y2) / 2 + (rnd() - 0.5) * len * 0.4, x2, y2);
+    line(wdt, '#2a2033');
+    if (wdt > 4) {
+      g.beginPath();
+      g.moveTo(x, y - wdt * 0.5);
+      g.lineTo(x2, y2 - wdt * 0.5);
+      line(wdt * 0.4, 'rgba(250,252,255,0.9)');
+    }
+    if (depth <= 0) {
+      for (let k = 0; k < 3; k++) {
+        const bx = x2 + (rnd() - 0.5) * 22;
+        const by = y2 + (rnd() - 0.5) * 22;
+        g.fillStyle = rnd() < 0.7 ? '#d23a44' : '#ef6a72';
+        for (let p = 0; p < 5; p++) {
+          const pa = (p / 5) * Math.PI * 2;
+          g.beginPath();
+          g.arc(bx + Math.cos(pa) * 5, by + Math.sin(pa) * 5, 4.6, 0, Math.PI * 2);
+          g.fill();
+        }
+        g.fillStyle = '#ffe08a';
+        g.beginPath();
+        g.arc(bx, by, 2.4, 0, Math.PI * 2);
+        g.fill();
+      }
+      return;
+    }
+    for (let i = 0; i < 2; i++) branch(x2, y2, a + (rnd() - 0.5) * 1.2, len * 0.7, Math.max(1.5, wdt * 0.62), depth - 1);
+  };
+  branch(W * 0.075, H * 0.95, -1.0, 170, 15, 5);
+  branch(W * 0.11, H * 0.58, -0.35, 130, 10, 4);
+  branch(W * 0.1, H * 0.5, 0.15, 110, 8, 4);
+  // 石灯笼（一点暖光）
+  const lx = W * 0.25;
+  const ly = H * 0.78;
+  g.fillStyle = '#9aa3bf';
+  g.fillRect(lx - 10, ly - 70, 20, 70);
+  g.fillRect(lx - 30, ly - 104, 60, 36);
+  g.beginPath();
+  g.moveTo(lx - 42, ly - 104);
+  g.lineTo(lx, ly - 140);
+  g.lineTo(lx + 42, ly - 104);
+  g.closePath();
+  g.fill();
+  line(2.4);
+  g.fillStyle = '#ffd27a';
+  g.fillRect(lx - 14, ly - 98, 28, 24);
+  glow(lx, ly - 86, 90, 'rgba(255,200,110,0.6)');
+  g.fillStyle = '#f6f9ff';
+  g.beginPath();
+  g.moveTo(lx - 40, ly - 106);
+  g.lineTo(lx, ly - 138);
+  g.lineTo(lx + 40, ly - 106);
+  g.quadraticCurveTo(lx, ly - 118, lx - 40, ly - 106);
+  g.fill();
+  // —— 窗里：几竿雪竹，从窗下沿探上来 ——
+  for (let k = 0; k < 4; k++) {
+    const bx = W * (0.745 + k * 0.03);
+    g.beginPath();
+    g.moveTo(bx, H);
+    g.lineTo(bx + (k - 1.5) * 10, H * 0.5);
+    line(6, '#2c5a50');
+    for (let j = 0; j < 6; j++) {
+      const ny = H * (0.92 - j * 0.07);
+      g.beginPath();
+      g.moveTo(bx - 6 + (k - 1.5) * 10 * (1 - ny / H), ny);
+      g.lineTo(bx + 6 + (k - 1.5) * 10 * (1 - ny / H), ny);
+      line(2, '#1a3a34');
+      for (const sd of [-1, 1]) {
+        g.beginPath();
+        const x0 = bx + (k - 1.5) * 10 * (1 - ny / H);
+        g.moveTo(x0, ny);
+        g.quadraticCurveTo(x0 + sd * 30, ny - 14, x0 + sd * 62, ny + 6);
+        g.quadraticCurveTo(x0 + sd * 30, ny - 2, x0, ny);
+        g.fillStyle = '#2f6a5a';
+        g.fill();
+        g.fillStyle = 'rgba(250,252,255,0.85)';
+        g.beginPath();
+        g.ellipse(x0 + sd * 32, ny - 10, 16, 4, sd * 0.2, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
+  // 雪片
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(255,255,255,${0.5 + rnd() * 0.4})`;
+    g.beginPath();
+    g.arc(rnd() * W, rnd() * H, 1.4 + rnd() * 2.6, 0, Math.PI * 2);
     g.fill();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 

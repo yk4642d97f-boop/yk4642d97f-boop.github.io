@@ -869,6 +869,13 @@ export class GameEngine {
     }
     this.syncLeafVisibility(0);
     this.worldRefs.setBackdropOpacity?.(1);
+    if (this.worldRefs.act0Backdrop) this.worldRefs.act0Backdrop.position.x = 0;
+    this.loopHoldT = 0;
+    this.inkWant = 1;
+    this.revealShiftX = 0;
+    this.revealHoldT = 0;
+    this.revealShadowWide = false;
+    this._lookOff = null;
     this.worldRefs.setTheaterGatesOpen?.(false);
     this.worldRefs.setColdWindowVisible?.(true);
     this.worldRefs.setHatchOpen?.(12, 0, 0);
@@ -2629,6 +2636,31 @@ export class GameEngine {
     }
 
     this.grandTheater.root.visible = true;
+    // 揭幕一开始就把屏风排成"三扇"的样子：樊楼先就位到最左那一格，镜头与镇景一起平移同样的距离——
+    // 这一帧画面上什么都没动；拉远时樊楼就不会再"滑"过去。另外两扇等楼框露出来才一扇扇立起来
+    const ss = this.screenSystem;
+    const fan = ss.leaves.get('leaf-fanlou');
+    const x0 = ss.assemblyOffsetX + (fan?.curX || 0);
+    this.theaterWave = 1;
+    this.worldRefs.setTheaterGatesOpen?.(true);
+    // 樊楼两侧那对"破框金光门"不要了：画框就是画框
+    if (this.worldRefs.theaterGates) this.worldRefs.theaterGates.visible = false;
+    ss.syncLayoutTargets(1, true);
+    for (const rig of this.grandTheater.outerRigs) {
+      rig.mesh.visible = rig.waveRequired <= 1;
+    }
+    const dx = ss.assemblyOffsetX + (fan?.curX || 0) - x0;
+    this.revealShiftX = dx;
+    if (this.cameraRef) this.cameraRef.position.x += dx;
+    if (this.worldRefs.act0Backdrop) this.worldRefs.act0Backdrop.position.x += dx;
+    this.revealShadowWide = false;
+    let i = 0;
+    for (const [id, leaf] of ss.leaves) {
+      if (id === 'leaf-fanlou' || ss.isPocketed(id)) continue;
+      leaf.unfold = 0;
+      leaf.unfoldDelay = -2.05 - i * 0.12;
+      i++;
+    }
     this.cb.onAudio?.('checkpoint');
     this._emitCommentary('revealPullback', '镜头拉远，原来樊楼只是百年空戏台的第一折！');
   }
@@ -3934,6 +3966,8 @@ export class GameEngine {
     camera.updateMatrixWorld();
     this.studyFinale.cameraFree = true;
     e.live = 1;
+    e.liveTarget = 1;
+    e.mat.uniforms.uLive.value = 1;
     this.loopExit = { t: 0, done: false, C, N, start: camera.position.clone(), look: C.clone() };
     this.cheerBoost = 1.2;
     this.audienceTarget = Math.max(this.audienceTarget, 88);
@@ -3950,11 +3984,12 @@ export class GameEngine {
       return c * c * c * (c * (c * 6 - 15) + 10);
     };
     // 1) 先沿月洞的法线一路退出（看见洞口、三楼那间屋）；2) 再升起、拉远到满堂戏台
-    const k1 = sm(L.t / 1.8);
-    const back = L.start.clone().addScaledVector(L.N, k1 * 11);
+    // 先慢后快地退（按对数退，每一秒退开的比例一样）：月洞的朱圈从画面边上慢慢收进来
+    const k1 = sm(L.t / 2.6);
+    const back = L.start.clone().addScaledVector(L.N, (Math.pow(19, k1) - 1) / 18 * 11);
     const aspectComp = THREE.MathUtils.clamp(1.65 / Math.max(0.88, camera.aspect || 1.6), 1.0, 1.55);
     const wide = new THREE.Vector3(L.C.x * 0.3, 15.5, 82 * aspectComp);
-    const k2 = sm((L.t - 1.3) / 3.0);
+    const k2 = sm((L.t - 1.7) / 3.4);
     camera.position.copy(back).lerp(wide, k2);
     const look = L.C.clone().lerp(new THREE.Vector3(L.C.x * 0.22, 12, 0), k2);
     camera.lookAt(look);
@@ -3967,7 +4002,7 @@ export class GameEngine {
       fl.mesh.position.x = fl.baseX + Math.sin(this.elapsed * 1.6 + fl.phase) * 0.9;
     }
     this.cheerBoost = Math.max(this.cheerBoost, 0.6);
-    if (!L.done && L.t >= 4.6) L.done = true;
+    if (!L.done && L.t >= 5.3) L.done = true;
   }
 
   /** 拷帧那一刻（同一帧、同一个镜头）量下四个影子在画面里占的那一块：书房屏风上的留白照着它挖 */
@@ -4004,7 +4039,13 @@ export class GameEngine {
       for (const it of Object.values(this.plaques.items)) it.group.visible = showPlaques;
     }
     if (this.portalCooldown > 0) this.portalCooldown -= dt;
-    if (!this.portalDive && this.inkLineStrength < 1) this.inkLineStrength = Math.min(1, this.inkLineStrength + dt * 1.5);
+    // 墨线浓淡：画中画里没有墨线（传送门的画面不过墨线管线），所以凑近月洞看画、出入画框的那几秒先把墨线收淡，
+    // 画里的东西变成"真东西"时墨线再一笔笔回来——换成真东西的那一帧就不会突然多出一圈黑边
+    if (!this.portalDive) {
+      const want = this.inkWant ?? 1;
+      const rate = want < this.inkLineStrength ? 2.4 : 1.25;
+      this.inkLineStrength += THREE.MathUtils.clamp(want - this.inkLineStrength, -rate * dt, rate * dt);
+    }
     // 团扇入画已拆（"四折都能直接钻进去，画就没意思了"）；只在终局闭环时借樊楼那一柄扇子一用
     this.portals.update(dt, {
       theaterWave: this.theaterWave,
@@ -4042,7 +4083,10 @@ export class GameEngine {
     }
     if (this.worldRefs.coldRibbons) {
       const gustMul = this.coldGustActive ? 2.4 : 0.9;
+      // 那几条"寒风"飘带只属于序幕的樊楼；到了戏台上樊楼是一幅画，镜头一凑近它们就成了横在画面上的白杠——戏台上收起来
+      const inStage = this.theaterWave >= 1;
       for (const rib of this.worldRefs.coldRibbons) {
+        rib.visible = !inStage;
         rib.position.y = Math.sin(this.elapsed * 3.0 * gustMul + rib.userData.phase) * 0.14;
         rib.material.opacity = this.coldGustActive ? 0.58 : 0.24;
       }
@@ -4146,18 +4190,15 @@ export class GameEngine {
 
     if (this.state === 'reveal') {
       this.revealTimer += dt;
-      const p = THREE.MathUtils.clamp((this.revealTimer - 0.85) / 2.2, 0, 1);
-      this.worldRefs.setBackdropOpacity?.(1 - p);
-      this.scene.fog.density = THREE.MathUtils.lerp(0.0042, 0.0022, p);
-      if (p > 0.15 && this.theaterWave === 0) {
-        this.theaterWave = 1;
-        this.worldRefs.setTheaterGatesOpen?.(true);
-        // 樊楼两侧那对"破框金光门"不要了：画框就是画框
-        if (this.worldRefs.theaterGates) this.worldRefs.theaterGates.visible = false;
-        this.screenSystem.syncLayoutTargets(1);
-        for (const rig of this.grandTheater.outerRigs) {
-          rig.mesh.visible = rig.waveRequired <= 1;
-        }
+      const rt = this.revealTimer;
+      // 楼框边一进画面（退到约三分之一处）才开始溶掉镇子：墨晕着散去，画框外露出戏台
+      const p = THREE.MathUtils.clamp((rt - 1.35) / 2.1, 0, 1);
+      const pe = p * p * (3 - 2 * p);
+      this.worldRefs.setBackdropOpacity?.(1 - pe);
+      this.scene.fog.density = THREE.MathUtils.lerp(0.0042, 0.0022, pe);
+      if (rt > 1.5 && !this.revealShadowWide) {
+        // 近景时阴影图还按樊楼大小算（清楚）；退远了再放大到整座戏台
+        this.revealShadowWide = true;
         const kl = this.worldRefs.lights.keyLight;
         kl.shadow.camera.left = -64;
         kl.shadow.camera.right = 64;
@@ -4168,8 +4209,9 @@ export class GameEngine {
       this.screenSystem.update(dt, this.theaterWave, false, this.elapsed, null, -1, 0);
       this._syncVisuals(dt);
       this._updateCamera(dt, camera);
-      if (this.revealTimer >= 3.2) {
+      if (this.revealTimer >= 5.0) {
         this.state = 'theater_wave1';
+        this.revealHoldT = 1.15;
         // 剧场启幕瞬间：走马灯护送着 96° 热菜停在三楼金光门旁，无缝接力跨屏出击！
         const lantern3 = this.vessels.find((v) => v.id === 'lantern-3');
         if (lantern3) {
@@ -4185,7 +4227,7 @@ export class GameEngine {
           this.dish.onHostId = 'lantern-3';
         }
         // 揭幕后：樊楼墙上那朵祥云被剪下来，挂到影戏灯下——灯亮了；三楼月洞里那幅画挂了出来
-        this.revealCutTimer = 0.9;
+        this.revealCutTimer = 1.45;
         this.moonWindow.begin();
         this.cb.onTheaterEntered?.();
         this._syncHud();
@@ -4248,8 +4290,18 @@ export class GameEngine {
         this.cb.onAudio?.('wake');
         this._emitCommentary('wake', '老秀才从青瓷枕上醒来：……原来是一梦，菜还热着。');
       }
-      // 重屏闭环：老秀才醒来后镜头继续往后退——书房原来是樊楼三楼墙上那柄团扇里的画
-      if (done && this.state === 'chongping' && !this.loopExit) this._beginLoopExit(camera);
+      // 重屏闭环：老秀才醒来后先停一拍（看他望着那碗热菜），镜头再往后退——书房原来是樊楼三楼那道月洞里的画
+      if (done && this.state === 'chongping' && !this.loopExit) this.loopHoldT = 1.15;
+      if (this.loopHoldT > 0 && !this.loopExit) {
+        this.loopHoldT -= dt;
+        // 切进月洞前把墨线收掉（月洞里的画没有墨线），两边才一模一样
+        if (this.loopHoldT < 0.5) this.inkWant = 0;
+        if (this.loopHoldT <= 0) {
+          this.inkLineStrength = 0;
+          this._beginLoopExit(camera);
+          this.inkWant = 1;
+        }
+      }
       if (this.loopExit) {
         this._updateLoopExit(dt, camera);
         if (this.loopExit.done && this.state === 'chongping') {
@@ -4573,13 +4625,14 @@ export class GameEngine {
         leaf.unfold = want;
       } else if (want > leaf.unfold) {
         leaf.unfoldDelay = (leaf.unfoldDelay ?? 0) + dt;
-        if (leaf.unfoldDelay > i * 0.16) leaf.unfold = Math.min(1, leaf.unfold + dt * 1.6);
+        if (leaf.unfoldDelay > i * 0.32) leaf.unfold = Math.min(1, leaf.unfold + dt * 1.05);
       } else if (want < leaf.unfold) {
         leaf.unfold = Math.max(0, leaf.unfold - dt * 3);
         leaf.unfoldDelay = 0;
       }
       const t = leaf.unfold;
-      const c1 = 1.70158;
+      // 一扇屏风"立起来"：先慢后快再轻轻一落（回弹只有一点点，不弹跳）
+      const c1 = 0.7;
       const eased = t <= 0 ? 0 : t >= 1 ? 1 : 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
       leaf.leafGroup.visible = t > 0.001;
       leaf.leafGroup.scale.set(1, Math.max(0.001, eased), 1);
@@ -6191,35 +6244,57 @@ export class GameEngine {
     if (this.qaCam) {
       camera.position.lerp(this.qaCam.pos, Math.min(1, dt * 6));
       camera.lookAt(this.qaCam.look);
+      this._lookOff = null;
       return;
     }
-    if (this.state === 'chongping' || (this.state === 'ending' && this.endedInStudy)) return;
+    if (this.state === 'chongping' || (this.state === 'ending' && this.endedInStudy)) {
+      // 书房 / 闭环的运镜由它们自己给；交还时从"此刻真实的机位与朝向"接着走（不跳、不带旧速度）
+      this._lookOff = null;
+      this.camVel.x = 0;
+      this.camVel.y = 0;
+      this.camVel.z = 0;
+      return;
+    }
+    const MU = THREE.MathUtils;
+    const sm5 = (x) => {
+      const c = MU.clamp(x, 0, 1);
+      return c * c * c * (c * (c * 6 - 15) + 10);
+    };
     let targetX = 0;
     let targetY = 10.2;
     let targetZ = 24.5;
     let lookX = null;
     let lookY = null;
     let lookZ = 0;
-    const aspectComp = THREE.MathUtils.clamp(1.65 / Math.max(0.88, camera.aspect || 1.6), 1.0, 1.55);
+    // 平滑：位置弹簧（x / y / z 的时间常数）+ 看点"相对机位的偏移"的时间常数
+    let sx = 0.42;
+    let sy = 0.38;
+    let sz = 0.55;
+    let lookTau = 0.32;
+    // 大幅换景时按"还差多远"放慢：远景 ↔ 近景走得从容，近处的小跟随保持原来的手感
+    let adaptive = false;
+    const aspectComp = MU.clamp(1.65 / Math.max(0.88, camera.aspect || 1.6), 1.0, 1.55);
 
     if (this.state === 'intro') {
-      const p = THREE.MathUtils.clamp(this.introTimer / 2.4, 0, 1);
+      const p = MU.clamp(this.introTimer / 2.4, 0, 1);
       if (p < 0.38) {
         const k = p / 0.38;
-        targetX = THREE.MathUtils.lerp(2.0, 6.2, k);
-        targetY = THREE.MathUtils.lerp(13.5, 16.5, k);
-        targetZ = THREE.MathUtils.lerp(24.0, 11.2, k);
+        targetX = MU.lerp(2.0, 6.2, k);
+        targetY = MU.lerp(13.5, 16.5, k);
+        targetZ = MU.lerp(24.0, 11.2, k);
       } else if (p < 0.72) {
         const k = (p - 0.38) / 0.34;
-        targetX = THREE.MathUtils.lerp(6.2, -1.5, k);
-        targetY = THREE.MathUtils.lerp(16.5, 10.2, k);
-        targetZ = THREE.MathUtils.lerp(11.2, 16.8, k);
+        targetX = MU.lerp(6.2, -1.5, k);
+        targetY = MU.lerp(16.5, 10.2, k);
+        targetZ = MU.lerp(11.2, 16.8, k);
       } else {
         const k = (p - 0.72) / 0.28;
-        targetX = THREE.MathUtils.lerp(-1.5, -3.8, k);
-        targetY = THREE.MathUtils.lerp(10.2, 4.8, k);
-        targetZ = THREE.MathUtils.lerp(16.8, 19.6, k);
+        targetX = MU.lerp(-1.5, -3.8, k);
+        targetY = MU.lerp(10.2, 4.8, k);
+        targetZ = MU.lerp(16.8, 19.6, k);
       }
+      sx = sy = sz = 0.22;
+      lookTau = 0.14;
     } else if (this.state === 'playing') {
       const host = this.getCurrentHost();
       // 视点前引：用平滑过的菜速看向落点；在空中时镜头更跟菜，落地时兼顾宿主
@@ -6232,23 +6307,33 @@ export class GameEngine {
       const fx = (this.dish.x + this.dishVelSmooth.x * lead) * wDish + host.lx * (1 - wDish);
       const fy = (this.dish.y + this.dishVelSmooth.y * lead * 0.6) * wDish + host.ly * (1 - wDish);
       const speed = Math.hypot(this.dishVelSmooth.x, this.dishVelSmooth.y);
-      targetX = THREE.MathUtils.clamp(fx * 0.45, -5.2, 5.2);
-      targetY = THREE.MathUtils.clamp(fy + 2.3, 4.8, 17.8);
+      targetX = MU.clamp(fx * 0.45, -5.2, 5.2);
+      targetY = MU.clamp(fy + 2.3, 4.8, 17.8);
       targetZ = (this.bulletTime ? 21.4 : 19.4) + Math.min(2.2, speed * 0.1);
+      sx = 0.24;
+      sy = 0.2;
+      sz = 0.42;
+      lookTau = 0.08;
     } else if (this.state === 'reveal') {
-      if (this.revealTimer < 0.85) {
-        targetX = FLOOR_LAYOUT.goal.x - 0.55;
-        targetY = FLOOR_LAYOUT.goal.y + 0.95;
-        targetZ = 8.4;
-      } else {
-        const k = THREE.MathUtils.clamp((this.revealTimer - 0.85) / 2.2, 0, 1);
-        const ease = 1 - Math.pow(1 - k, 3);
-        targetX = THREE.MathUtils.lerp(FLOOR_LAYOUT.goal.x - 0.55, 0, ease);
-        targetY = THREE.MathUtils.lerp(FLOOR_LAYOUT.goal.y + 0.95, 12.2, ease);
-        targetZ = THREE.MathUtils.lerp(8.4, 58.0 * aspectComp, ease);
-      }
-      lookX = targetX * 0.5;
-      lookY = 11.2;
+      // 揭幕：先在老秀才跟前停一拍，再一口气往后退——按"对数"退（每一秒退开的比例一样，没有先猛后拖的顿挫），
+      // 横向挪动挂在退远的进度上（近处几乎不横移，退远了才慢慢回到台中），视线始终跟着走、不扭头
+      const g = FLOOR_LAYOUT.goal;
+      const ox = this.revealShiftX || 0;
+      const rt = this.revealTimer;
+      const z0 = 10.6;
+      const z1 = 62.0 * aspectComp;
+      const k = sm5((rt - 0.85) / 3.7);
+      const z = z0 * Math.pow(z1 / z0, k);
+      const kz = MU.clamp((z - z0) / (z1 - z0), 0, 1);
+      const ease = kz * kz * (3 - 2 * kz);
+      targetX = MU.lerp(g.x - 0.9 + ox, 0, ease);
+      targetY = MU.lerp(g.y + 1.1, 12.2, ease);
+      targetZ = z;
+      lookX = MU.lerp(g.x - 0.6 + ox, 0, ease);
+      lookY = MU.lerp(g.y + 0.2, 11.0, ease);
+      sx = sy = 0.16;
+      sz = 0.14;
+      lookTau = 0.12;
     } else if (this.state === 'theater_wave1' || this.state === 'theater_wave2') {
       const ss = this.screenSystem;
       const fourWide = !ss.compact;
@@ -6258,14 +6343,44 @@ export class GameEngine {
       const hostWp = this._getVesselWorldPos(host, new THREE.Vector3());
       const wideZ = (fourWide ? 82.0 : 64.0) * aspectComp;
       const dishInPocket = ss.isPocketed(this.dish.leafId);
-      if (mw && (mw.state === 'inside' || mw.state === 'zoom' || mw.state === 'entering') && !this.dragState && !host.isOuterRig && !this.bulletTime) {
-        // 月洞里那座楼等着人去拎：镜头凑近三楼那道月洞（看得清画里那枚金提手）
+      const mwPull = mw && (mw.state === 'drag' || mw.state === 'settle' || mw.state === 'return');
+      const mwClose = mw && (mw.state === 'inside' || mw.state === 'zoom' || mw.state === 'entering');
+      adaptive = true;
+      if (this.revealHoldT > 0) {
+        // 揭幕刚落定：在全景上停一拍（看清"原来是一座戏台"），再慢慢推向三楼
+        this.revealHoldT -= dt;
+        targetX = 0;
+        targetY = 12.2;
+        targetZ = 62.0 * aspectComp;
+        lookX = 0;
+        lookY = 11.0;
+      } else if (mwPull) {
+        // 画中取楼：镜头跟着"楼从画里出来"一路往后退——楼越拽越大、世界越退越远（画变成了世界）。
+        // 退的路线固定在"月洞特写 ↔ 全台"之间（按对数），只由拽出来的进度驱动，不跟手（免得手和镜头互相追着跑）
+        const c = mw.worldCenter(this._v3);
+        const zC = c.z + mw.closeDist(camera);
+        const zW = 82.0 * aspectComp;
+        const w = MU.clamp(mw.camW || 0, 0, 1);
+        const z = zC * Math.pow(zW / Math.max(1, zC), w);
+        const kz = MU.clamp((z - zC) / (zW - zC), 0, 1);
+        const ease = kz * kz * (3 - 2 * kz);
+        targetX = MU.lerp(c.x, 0, ease);
+        targetY = MU.lerp(c.y - 0.15, 12.0, ease);
+        targetZ = z;
+        lookX = MU.lerp(c.x, 0, ease);
+        lookY = MU.lerp(c.y - 0.1, 10.6, ease);
+        adaptive = false;
+        sx = sy = 0.16;
+        sz = 0.2;
+        lookTau = 0.14;
+      } else if (mwClose && !this.dragState && !host.isOuterRig && !this.bulletTime) {
+        // 菜进了画、画里的楼等人去拎：镜头留在月洞跟前（月洞约占半屏，看得清画里那枚金提手，也看得见四周的粉墙朱圈）
         const c = mw.worldCenter(this._v3);
         targetX = c.x;
-        targetY = c.y - 0.5;
-        targetZ = c.z + 19.0 * aspectComp;
+        targetY = c.y - 0.15;
+        targetZ = c.z + mw.closeDist(camera);
         lookX = c.x;
-        lookY = c.y - 0.3;
+        lookY = c.y - 0.1;
       } else if (mw?.waitingDish && this.dish.leafId === 'leaf-fanlou' && !this.dragState && !host.isOuterRig && !this.bulletTime) {
         // 菜还在樊楼、月洞里那幅画等着它：镜头凑近三楼，看得清那幅画
         const c = mw.worldCenter(this._v3);
@@ -6282,8 +6397,8 @@ export class GameEngine {
         lookY = 10.6;
       } else {
         const span = fourWide ? 24.0 : 14.0;
-        targetX = THREE.MathUtils.clamp((dishWp.x * 0.55 + hostWp.x * 0.45) * 0.55, -span, span);
-        targetY = THREE.MathUtils.clamp(dishWp.y * 0.35 + 8.5, 10.2, 16.0);
+        targetX = MU.clamp((dishWp.x * 0.55 + hostWp.x * 0.45) * 0.55, -span, span);
+        targetY = MU.clamp(dishWp.y * 0.35 + 8.5, 10.2, 16.0);
         targetZ = (fourWide ? 61.0 : 50.0) * aspectComp;
         lookX = targetX * 0.65;
         lookY = 10.6;
@@ -6297,12 +6412,18 @@ export class GameEngine {
       lookX = df.camLook.x;
       lookY = df.camLook.y;
       lookZ = df.camLook.z;
+      sx = sy = sz = 0.3;
+      lookTau = 0.22;
+      adaptive = true;
     } else if (this.state === 'finale' || this.state === 'ending') {
       targetX = Math.sin(this.elapsed * 0.25) * 4.5;
       targetY = 12.8;
       targetZ = 76.0 * aspectComp;
       lookX = 0;
       lookY = 10.6;
+      sx = sy = sz = 0.7;
+      lookTau = 0.6;
+      adaptive = true;
     } else {
       // Title 封面：整栋楼 + 屋脊 + 一角晴空
       targetX = -1.4 + Math.sin(this.elapsed * 0.22) * 1.4;
@@ -6310,20 +6431,22 @@ export class GameEngine {
       targetZ = 41.5 * aspectComp;
       lookX = targetX * 0.6 + 2.2;
       lookY = 12.2;
+      sx = sy = sz = 0.9;
+      lookTau = 0.8;
     }
 
     // 画中人跨出画框的那几秒：镜头轻轻偏过去、推近一点，让"出画"这一下看得见（玩家正在蓄力 / 拖拽时不抢镜）
     const rf = this.residents?.focus;
-    if (rf && rf.weight > 0 && this.isInTheater() && !this.charging && !this.dragState && !this.bulletTime) {
+    if (rf && rf.weight > 0 && this.isInTheater() && !this.charging && !this.dragState && !this.bulletTime && !this.moonWindow?.active) {
       const w = rf.weight * 0.55;
-      targetX += (THREE.MathUtils.clamp(rf.pos.x * 0.85, -42, 42) - targetX) * w;
-      targetY += (THREE.MathUtils.clamp(rf.pos.y + 6.5, 8, 18) - targetY) * w * 0.5;
+      targetX += (MU.clamp(rf.pos.x * 0.85, -42, 42) - targetX) * w;
+      targetY += (MU.clamp(rf.pos.y + 6.5, 8, 18) - targetY) * w * 0.5;
       targetZ -= targetZ * 0.26 * w;
       if (lookX !== null) lookX += (rf.pos.x - lookX) * w;
-      if (lookY !== null) lookY += (THREE.MathUtils.clamp(rf.pos.y + 2.0, 4, 16) - lookY) * w * 0.6;
+      if (lookY !== null) lookY += (MU.clamp(rf.pos.y + 2.0, 4, 16) - lookY) * w * 0.6;
     }
 
-    // 月洞推镜：热菜掉进画里那一下，镜头推近看个清楚（推完自己退回来）
+    // 月洞推镜：热菜掉进画里那一下，镜头推近看个清楚
     const mwc = this.moonWindow?.cam;
     if (mwc && mwc.w > 0.001 && this.isInTheater()) {
       const w = mwc.w;
@@ -6337,19 +6460,31 @@ export class GameEngine {
       lookZ += (mwc.look.z - lookZ) * w;
     }
 
-    if ((this.state === 'playing' || this.isInTheater()) && dt > 0) {
-      const tp = this.state === 'playing' ? [0.24, 0.2, 0.42] : [0.42, 0.38, 0.55];
-      camera.position.x = this._smoothDamp(camera.position.x, targetX, 'x', tp[0], dt);
-      camera.position.y = this._smoothDamp(camera.position.y, targetY, 'y', tp[1], dt);
-      camera.position.z = this._smoothDamp(camera.position.z, targetZ, 'z', tp[2], dt);
-    } else {
-      const lerpRate = this.state === 'intro' ? 4.5 : this.state === 'reveal' ? 3.2 : 3.8;
-      camera.position.x += (targetX - camera.position.x) * Math.min(1, dt * lerpRate);
-      camera.position.y += (targetY - camera.position.y) * Math.min(1, dt * lerpRate);
-      camera.position.z += (targetZ - camera.position.z) * Math.min(1, dt * lerpRate);
-      this.camVel.x = 0;
-      this.camVel.y = 0;
-      this.camVel.z = 0;
+    // 看点（没指定时按惯例：略偏向台中、比机位低半格）
+    const LX = lookX !== null ? lookX : targetX * 0.75;
+    const LY = lookY !== null ? lookY : targetY - 0.5;
+    const LZ = lookZ;
+    if (!this._lookOff) {
+      // 第一次 / 交还控制权：从相机此刻真实的朝向接上
+      const fwd = this._v4.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      const dist = fwd.z < -0.05 ? MU.clamp(camera.position.z / -fwd.z, 4, 120) : 30;
+      this._lookOff = new THREE.Vector3().copy(fwd).multiplyScalar(dist);
+    }
+    if (dt > 0) {
+      let f = 1;
+      if (adaptive) {
+        const d = Math.hypot(targetX - camera.position.x, targetY - camera.position.y, targetZ - camera.position.z);
+        f = 1 + 0.75 * Math.log2(1 + Math.max(0, d - 6) / 12);
+      }
+      camera.position.x = this._smoothDamp(camera.position.x, targetX, 'x', sx * f, dt);
+      camera.position.y = this._smoothDamp(camera.position.y, targetY, 'y', sy * f, dt);
+      camera.position.z = this._smoothDamp(camera.position.z, targetZ, 'z', sz * f, dt);
+      // 看点按"相对机位的偏移"平滑：机位与朝向一起走——推拉就是推拉，不会一边退一边扭头
+      const kl = 1 - Math.exp(-dt / Math.max(0.02, lookTau * f));
+      const off = this._lookOff;
+      off.x += (LX - targetX - off.x) * kl;
+      off.y += (LY - targetY - off.y) * kl;
+      off.z += (LZ - targetZ - off.z) * kl;
     }
 
     let shakeX = 0;
@@ -6369,24 +6504,9 @@ export class GameEngine {
       this.cameraShake *= Math.exp(-dt * 8.5);
     }
 
-    let lx = lookX !== null ? lookX : camera.position.x * 0.75;
-    let ly = lookY !== null ? lookY : camera.position.y - 0.5;
-    let lz = lookZ;
-    // 剧场里"看哪儿"也要平滑地挪：只平滑机位、不平滑看点的话，一换取景（凑近月洞 ↔ 全景）镜头会"甩"一下
-    if (this.isInTheater() && dt > 0) {
-      if (!this._lookS) this._lookS = new THREE.Vector3(lx, ly, lz);
-      const kl = 1 - Math.exp(-dt / 0.3);
-      this._lookS.x += (lx - this._lookS.x) * kl;
-      this._lookS.y += (ly - this._lookS.y) * kl;
-      this._lookS.z += (lz - this._lookS.z) * kl;
-      lx = this._lookS.x;
-      ly = this._lookS.y;
-      lz = this._lookS.z;
-    } else if (this._lookS) {
-      this._lookS.set(lx, ly, lz);
-    }
-    lx += shakeX;
-    ly += shakeY;
+    let lx = camera.position.x + this._lookOff.x + shakeX;
+    let ly = camera.position.y + this._lookOff.y + shakeY;
+    let lz = camera.position.z + this._lookOff.z;
     // 刚从画里钻出来：看点从画中那一点平滑交还给常规镜头（不让视线一下子跳走）
     if (this._lookHold) {
       const h = this._lookHold;

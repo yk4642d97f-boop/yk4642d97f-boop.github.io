@@ -224,9 +224,18 @@ export class PortalPaintings {
     if (this.override) {
       const e = this.entries.get(leafId);
       if (e) {
+        // 这一帧就得画出来（本帧的 update 已经跑过了）：否则第一帧扇面是一片纸色——"闪"一下白
         e.reveal = 1;
         e.frost = 0;
+        e.destId = '__override__';
+        e.shown = true;
+        e.awake = true;
+        e.group.visible = true;
         e.hasImage = false;
+        const u = e.mat.uniforms;
+        u.uFrost.value = 0;
+        u.uReveal.value = 1;
+        this.enabled = true;
       }
     }
   }

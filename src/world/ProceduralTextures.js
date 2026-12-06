@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { paintBianheMural, paintJiguanMural, paintDengshiMural } from '../art/LeafMurals.js';
 
 const textureCache = new Map();
 
@@ -982,6 +983,16 @@ export function createFrostVeilTexture() {
 
 /** 三折戏屏的背景壁画（参考图画风 + 靛蓝墨线） */
 export function createLeafMuralTexture(theme = 'bianhe') {
+  // 画心底子：每一折按它自己的宋代出处画满（见 src/art/LeafMurals.js）；2 倍分辨率，近景也看得清笔触
+  return getOrCreate(`leaf_mural_v2_${theme}`, 1280, 1120, (ctx, w, h) => {
+    if (theme === 'bianhe') paintBianheMural(ctx, w, h);
+    else if (theme === 'jiguan') paintJiguanMural(ctx, w, h);
+    else paintDengshiMural(ctx, w, h);
+  });
+}
+
+/** 旧版画心底子（留作对照，已不用） */
+export function createLeafMuralTextureV1(theme = 'bianhe') {
   return getOrCreate(`leaf_mural_${theme}`, 640, 600, (ctx, w, h) => {
     const INK = '#22305e';
     const line = (lw = 2.5) => {

@@ -174,7 +174,7 @@ export class StageDirector {
         const ss = e.screenSystem;
         const s = ss.getSlotIndex(ss.pocketed || 'leaf-bianhe');
         const to = new THREE.Vector3(ss.targetAssemblyOffsetX + ss.slotLocalX(Math.max(0, s)), 14.5, 3);
-        return { id: 'pull-ring', pos: mw.ringWorld(new THREE.Vector3()), kind: 'drag', dragTo: to, r: 1.5 };
+        return { id: 'pull-ring', pos: mw.ringWorld(new THREE.Vector3()), kind: 'drag', dragTo: to, r: 0.7 };
       }
       if (mw && mw.active) return null; // 推镜、提画、撑开的那几秒：让它自己演
       // 3) 春暖 / 冬寒两块匾对调
@@ -343,14 +343,17 @@ export class StageDirector {
     const r = (obj?.r || 2.5) * (1.05 + pulse * 0.12);
     this.pool.position.set(this.spot.x, this.spot.y, Math.max(this.spot.z, 0) + 0.9);
     this.pool.scale.set(r * 2.6, r * 2.6, 1);
-    this.pool.material.opacity = this.spotAlpha * (0.32 + 0.16 * pulse + this.warm * 0.2);
+    // 镜头凑得很近时（月洞特写），这一圈光会盖满半个屏幕、把画洗白——近景里特写本身就是"指路"，光池收淡
+    const camD = e.cameraRef ? e.cameraRef.position.distanceTo(this.pool.position) : 60;
+    const nearFade = THREE.MathUtils.smoothstep(camD, 9, 30);
+    this.pool.material.opacity = this.spotAlpha * (0.32 + 0.16 * pulse + this.warm * 0.2) * (0.12 + 0.88 * nearFade);
     const top = this.coneTop.set(this.spot.x * 0.7, 33.5, 14);
     const dir = _v.copy(this.pool.position).sub(top);
     const len = dir.length() || 1;
     this.cone.position.copy(top);
     this.cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.divideScalar(len));
     this.cone.scale.set(r * 0.95, len, r * 0.95);
-    this.cone.material.opacity = this.spotAlpha * (0.05 + 0.03 * pulse);
+    this.cone.material.opacity = this.spotAlpha * (0.05 + 0.03 * pulse) * nearFade;
     this.pool.visible = this.spotAlpha > 0.01;
     this.cone.visible = this.spotAlpha > 0.01;
 
