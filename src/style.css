@@ -741,6 +741,31 @@ body,
   50% { transform: translate(86px, 76px); }
 }
 
+/* 画里画外：影云托菜上升、影人推近戏屏、虚线流动 */
+.vg-shadow-lift {
+  animation: vgShadowLift 2.8s ease-in-out infinite;
+}
+@keyframes vgShadowLift {
+  0%, 12% { transform: translate(0, 0); }
+  60%, 82% { transform: translate(4px, -24px); }
+  100% { transform: translate(0, 0); }
+}
+.vg-puppet-push {
+  animation: vgPuppetPush 2.8s ease-in-out infinite;
+}
+@keyframes vgPuppetPush {
+  0%, 12% { transform: translateY(0); }
+  60%, 82% { transform: translateY(-6px); }
+  100% { transform: translateY(0); }
+}
+.vg-arc-flow {
+  animation: vgArcFlow 1.2s linear infinite;
+}
+@keyframes vgArcFlow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -18; }
+}
+
 /* 右上小圆图标按钮 */
 .hud-actions {
   position: fixed;

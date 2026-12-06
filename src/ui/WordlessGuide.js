@@ -1,6 +1,6 @@
 /**
  * 100% 无文字宋代丝帛手卷引导与分剧场实时三步导引条（零汉字、零英文、零数字、零 <text>）
- * - #guide-scroll-modal：4 画印分页（0: 樊樓 / 1: 汴河冰渡 / 2: 瓦舍機關坊 / 3: 寒夜魚龍燈市），共 12 幅动态水墨描金图卷
+ * - #guide-scroll-modal：4 画印分页（0: 樊樓 / 1: 汴河虹橋 / 2: 瓦舍機關坊 / 3: 寒夜魚龍燈市），共 12 幅动态水墨描金图卷
  * - #theater-guide-strip：按当前所在剧场实时切换 3 枚步骤印记（进行中呼吸闪烁、已完成鎏金点亮，点击触发 3D 路标脉冲）
  */
 
@@ -97,148 +97,174 @@ const TAB0_FANLOU = [
 ];
 
 const TAB1_BIANHE = [
-  // 1) 点按金合页折成 V 形 -> 破框入汴河
+  // 1) 影不受框：灯在画外，影子横跨两扇画框，把菜捎过去（左键按住拖 = 主签）
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
     <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(227,168,50,0.08)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <polygon points="36,36 104,48 104,118 36,126" fill="rgba(214,190,148,0.65)" stroke="#1e1613" stroke-width="3"/>
-    <polygon points="184,36 116,48 116,118 184,126" fill="rgba(155,205,232,0.45)" stroke="#1e1613" stroke-width="3"/>
-    <circle cx="110" cy="82" r="9" fill="#e3a832" stroke="#c63d2f" stroke-width="2.4" class="vg-hinge-pop"/>
-    <path d="M84,26 A28,28 0 0,1 136,26" fill="none" stroke="#c63d2f" stroke-width="2.2" stroke-linecap="round"/>
-    <polygon points="90,29 81,27 86,20" fill="#c63d2f"/>
-    <polygon points="130,29 139,27 134,20" fill="#c63d2f"/>
-    <path d="M58,86 Q110,54 164,86" fill="none" stroke="#ff9b29" stroke-width="3" stroke-dasharray="6 4"/>
-    <circle cx="58" cy="86" r="6" fill="#ffdf7a" stroke="#c63d2f" stroke-width="2" class="vg-cross-dish"/>
+    <rect x="18" y="46" width="88" height="86" rx="3" fill="rgba(214,190,148,0.55)" stroke="#1e1613" stroke-width="3"/>
+    <rect x="114" y="46" width="88" height="86" rx="3" fill="rgba(155,205,232,0.45)" stroke="#1e1613" stroke-width="3"/>
+    <g transform="translate(110,18)">
+      <polygon points="-9,-6 9,-6 12,6 -12,6" fill="#e8583a" stroke="#241d18" stroke-width="1.5"/>
+      <circle cx="0" cy="9" r="3.5" fill="#ffd36b"/>
+      <polygon points="-3,12 3,12 30,74 -30,74" fill="rgba(255,226,160,0.25)"/>
+    </g>
+    <g class="vg-slide-move">
+      <path d="M86,92 q6,-12 18,-8 q8,-12 20,-4 q12,-4 14,8 q8,4 2,12 l-54,0 q-8,-4 0,-8 z" fill="#141a3c" opacity="0.85"/>
+      <circle cx="110" cy="80" r="6" fill="#ff9b29" stroke="#c63d2f" stroke-width="2"/>
+    </g>
+    <g transform="translate(30,16)">
+      <rect x="0" y="0" width="18" height="26" rx="9" fill="#f7eed6" stroke="#241d18" stroke-width="1.8"/>
+      <path d="M1,11 L17,11 M9,1 L9,11" stroke="#241d18" stroke-width="1.3"/>
+      <path d="M2,10 L2,8 A7,7 0 0,1 8,2 L8,10 Z" fill="#c63d2f" class="vg-pulse-click"/>
+    </g>
   </svg>`,
 
-  // 2) 大红帷幕挡雪 + 聚光暖灯化冰船
+  // 2) 贴影为实、离影为虚：滚轮让影人贴近画面（影小、清、踩得住）或退向灯焰（影大、虚、一踩就空）
+  `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
+    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(108,161,147,0.08)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
+    <g transform="translate(101,18)">
+      <rect x="0" y="0" width="18" height="28" rx="9" fill="#f7eed6" stroke="#241d18" stroke-width="1.8"/>
+      <rect x="7" y="5" width="4" height="8" rx="2" fill="#c63d2f" class="vg-pulse-click"/>
+      <polygon points="9,-8 4,-2 14,-2" fill="#241d18"/>
+      <polygon points="9,36 4,30 14,30" fill="#241d18"/>
+    </g>
+    <line x1="110" y1="56" x2="110" y2="132" stroke="rgba(166,110,70,0.32)" stroke-width="1.4" stroke-dasharray="4 4"/>
+    <path d="M34,104 q4,-8 12,-5 q6,-8 14,-3 q8,-3 10,5 q6,3 1,8 l-37,0 q-5,-3 0,-5 z" fill="#141a3c"/>
+    <circle cx="52" cy="92" r="6" fill="#ff9b29" stroke="#c63d2f" stroke-width="2"/>
+    <circle cx="52" cy="92" r="11" fill="none" stroke="#e3a832" stroke-width="1.6" class="vg-target-ring"/>
+    <g opacity="0.45" class="vg-shadow-lift">
+      <path d="M128,110 q7,-14 22,-9 q11,-14 26,-5 q14,-5 18,9 q11,5 2,14 l-66,0 q-9,-5 0,-9 z" fill="#141a3c" filter="url(#blur-soft)"/>
+    </g>
+    <defs><filter id="blur-soft"><feGaussianBlur stdDeviation="2.2"/></filter></defs>
+    <circle cx="164" cy="74" r="6" fill="#ff9b29" stroke="#c63d2f" stroke-width="2"/>
+    <path d="M164,82 L164,128" stroke="#c63d2f" stroke-width="2" stroke-dasharray="4 4" class="vg-arc-flow"/>
+    <polygon points="164,134 158,124 170,124" fill="#c63d2f"/>
+  </svg>`,
+
+  // 3) 半座虹桥 + 半个倒影 = 满月；桥下贴着冰面走，热气化开冰；从倒影那半边入水，潮汐把菜牵进月心
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
     <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(124,184,232,0.1)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g stroke="#7cb8e8" stroke-width="2" stroke-dasharray="2 5">
-      <line x1="62" y1="14" x2="62" y2="38"/>
-      <line x1="86" y1="14" x2="86" y2="38"/>
-      <line x1="110" y1="14" x2="110" y2="38"/>
-    </g>
-    <g class="vg-curtain-slide">
-      <line x1="42" y1="36" x2="132" y2="36" stroke="#e3a832" stroke-width="3"/>
-      <rect x="48" y="38" width="78" height="16" rx="3" fill="#a8251e" stroke="#241d18" stroke-width="1.6"/>
-    </g>
-    <g transform="translate(154,28)">
-      <polygon points="-8,0 8,0 12,14 -12,14" fill="#e3a832" stroke="#241d18" stroke-width="1.6"/>
-      <polygon points="-10,14 10,14 28,88 -28,88" fill="rgba(255,217,125,0.28)" class="vg-spot-beam"/>
-    </g>
-    <g transform="translate(148,108)">
-      <rect x="-22" y="-12" width="44" height="24" rx="4" fill="rgba(155,220,255,0.45)" stroke="#5ea7de" stroke-width="1.6" stroke-dasharray="4 3"/>
-      <rect x="-18" y="-4" width="36" height="10" rx="3" fill="#7c4b2e" stroke="#241d18" stroke-width="1.6"/>
-      <polygon points="0,-22 12,-4 -12,-4" fill="#f4ead2" stroke="#241d18" stroke-width="1.4"/>
-    </g>
-  </svg>`,
-
-  // 3) 虹桥水转翻车击碎冰穹 -> 送达虹桥渡口
-  `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
-    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(227,168,50,0.08)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <path d="M26,120 Q110,64 194,76" fill="none" stroke="#7c4b2e" stroke-width="8" stroke-linecap="round"/>
-    <g transform="translate(86,86)">
-      <circle cx="0" cy="0" r="18" fill="none" stroke="#c78d3a" stroke-width="3.5" class="vg-wheel-spin"/>
-      <line x1="-18" y1="0" x2="18" y2="0" stroke="#7c4b2e" stroke-width="2" class="vg-wheel-spin"/>
-      <line x1="0" y1="-18" x2="0" y2="18" stroke="#7c4b2e" stroke-width="2" class="vg-wheel-spin"/>
-    </g>
-    <path d="M96,74 Q134,36 168,60" fill="none" stroke="#ff9b29" stroke-width="2.8" stroke-dasharray="5 4"/>
-    <g transform="translate(170,66)">
-      <polygon points="0,-16 14,-4 10,12 -10,12 -14,-4" fill="rgba(155,220,255,0.45)" stroke="#76b8f5" stroke-width="1.8" class="vg-hinge-pop"/>
-      <circle cx="0" cy="0" r="6" fill="#ffd25a"/>
-    </g>
+    <rect x="14" y="80" width="192" height="52" rx="4" fill="rgba(76,160,170,0.35)"/>
+    <circle cx="110" cy="80" r="24" fill="rgba(255,226,140,0.32)" class="vg-ink-ripple"/>
+    <path d="M14,56 Q110,24 206,56" fill="none" stroke="#7c4b2e" stroke-width="5" stroke-linecap="round"/>
+    <path d="M84,80 A26,26 0 0,1 136,80" fill="none" stroke="#c9a878" stroke-width="8"/>
+    <path d="M84,80 A26,26 0 0,0 136,80" fill="none" stroke="#c9a878" stroke-width="5" stroke-dasharray="5 4" opacity="0.8"/>
+    <line x1="14" y1="80" x2="206" y2="80" stroke="#e9f6ff" stroke-width="1.6"/>
+    <path d="M30,74 q3,-6 9,-4 q5,-6 11,-2 q6,-2 8,4 q5,2 1,6 l-28,0 q-4,-2 0,-4 z" fill="#141a3c" opacity="0.85"/>
+    <circle cx="44" cy="66" r="5" fill="#ff9b29" stroke="#c63d2f" stroke-width="1.8"/>
+    <path d="M36,82 q4,-4 8,0 q4,4 8,0" fill="none" stroke="#f4f8ff" stroke-width="1.6" class="vg-steam-puff"/>
+    <path d="M58,70 Q70,96 88,104 Q100,108 106,88" fill="none" stroke="#ff9b29" stroke-width="2.6" stroke-dasharray="5 4" class="vg-arc-flow"/>
   </svg>`,
 ];
 
 const TAB2_JIGUAN = [
-  // 1) 醒木巨鼓震醒三、四折戏屏
+  // 1) 排屏引水：拖动屏风顶上的金提手，把机关坊排到汴河右手边——水才流得过去
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
     <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(108,161,147,0.09)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g transform="translate(66,94)">
-      <rect x="-18" y="8" width="36" height="12" rx="3" fill="#5e3723" stroke="#241d18" stroke-width="1.6"/>
-      <circle cx="0" cy="-2" r="20" fill="#c63d2f" stroke="#241d18" stroke-width="2"/>
-      <circle cx="0" cy="-2" r="13" fill="#f5e5c4"/>
-      <circle cx="0" cy="-2" r="28" fill="none" stroke="#e3a832" stroke-width="2.2" class="vg-ink-ripple"/>
-      <circle cx="0" cy="-2" r="38" fill="none" stroke="#ff9b29" stroke-width="1.6" class="vg-ink-ripple-delay"/>
+    <rect x="16" y="50" width="62" height="78" rx="3" fill="rgba(155,205,232,0.45)" stroke="#1e1613" stroke-width="2.6"/>
+    <rect x="16" y="104" width="62" height="24" fill="rgba(76,160,170,0.55)"/>
+    <g class="vg-slide-move">
+      <rect x="86" y="50" width="62" height="78" rx="3" fill="rgba(200,238,219,0.55)" stroke="#1e1613" stroke-width="2.6"/>
+      <path d="M104,40 A13,13 0 0,1 130,40" fill="none" stroke="#e3a832" stroke-width="4"/>
+      <circle cx="117" cy="98" r="14" fill="none" stroke="#b98a3e" stroke-width="3"/>
     </g>
-    <rect x="132" y="34" width="54" height="86" rx="5" fill="rgba(108,161,147,0.38)" stroke="#1e1613" stroke-width="2.4"/>
-    <circle cx="159" cy="68" r="15" fill="none" stroke="#ffd25a" stroke-width="2.4" class="vg-hinge-pop"/>
+    <rect x="154" y="50" width="52" height="78" rx="3" fill="rgba(58,74,134,0.35)" stroke="#1e1613" stroke-width="2.6" opacity="0.6"/>
+    <path d="M78,112 L90,112" stroke="#7cd0e8" stroke-width="5" stroke-linecap="round" class="vg-arc-flow"/>
+    <path d="M168,30 L120,30" stroke="#c63d2f" stroke-width="2.4" stroke-dasharray="5 4"/>
+    <polygon points="112,30 122,25 122,35" fill="#c63d2f"/>
   </svg>`,
 
-  // 2) 弹射铜轮 + 编钟二叠共振解除双锁
-  `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
-    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(108,161,147,0.09)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g transform="translate(56,92)">
-      <circle cx="0" cy="0" r="18" fill="#c78d3a" stroke="#241d18" stroke-width="2" class="vg-wheel-spin"/>
-      <circle cx="0" cy="0" r="7" fill="#6ca193"/>
-    </g>
-    <path d="M72,82 Q110,36 146,72" fill="none" stroke="#ff9b29" stroke-width="2.6" stroke-dasharray="5 4"/>
-    <g transform="translate(154,78)">
-      <line x1="-26" y1="-22" x2="26" y2="-22" stroke="#5c3822" stroke-width="4" stroke-linecap="round"/>
-      <polygon points="-18,-20 -10,-20 -7,-4 -21,-4" fill="#c78d3a" stroke="#241d18" stroke-width="1.4"/>
-      <polygon points="-4,-20 4,-20 7,-2 -7,-2" fill="#c78d3a" stroke="#241d18" stroke-width="1.4"/>
-      <polygon points="10,-20 18,-20 21,-4 7,-4" fill="#c78d3a" stroke="#241d18" stroke-width="1.4"/>
-      <circle cx="0" cy="-10" r="24" fill="none" stroke="#ffd25a" stroke-width="2" class="vg-ink-ripple"/>
-    </g>
-  </svg>`,
-
-  // 3) 破除天枢双印 -> 直冲浑象仪
+  // 2) 一轮明月成一轮水轮：虹桥影子的桥洞那一弧，正好补上水轮缺着的上半圈
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
     <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(227,168,50,0.08)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g transform="translate(110,56)">
-      <circle cx="-36" cy="0" r="10" fill="none" stroke="#ffd25a" stroke-width="3" class="vg-hinge-pop"/>
-      <circle cx="36" cy="0" r="10" fill="none" stroke="#ffd25a" stroke-width="3" class="vg-hinge-pop"/>
-      <circle cx="0" cy="0" r="24" fill="none" stroke="#c78d3a" stroke-width="3"/>
-      <ellipse cx="0" cy="0" rx="14" ry="24" fill="none" stroke="#8bc7b6" stroke-width="2.4"/>
-      <circle cx="0" cy="0" r="9" fill="#ff9b29" stroke="#241d18" stroke-width="1.6"/>
+    <g transform="translate(110,92)">
+      <path d="M-34,0 A34,34 0 0,0 34,0" fill="none" stroke="#b98a3e" stroke-width="5"/>
+      <g stroke="#6b3d24" stroke-width="2">
+        <line x1="0" y1="0" x2="-24" y2="24"/><line x1="0" y1="0" x2="0" y2="34"/><line x1="0" y1="0" x2="24" y2="24"/>
+      </g>
+      <path d="M-34,0 A34,34 0 0,1 34,0" fill="none" stroke="#ffe9a8" stroke-width="2" stroke-dasharray="5 4" class="vg-pulse-click"/>
+      <circle cx="0" cy="0" r="5" fill="#8fd8b4" stroke="#241d18" stroke-width="1.5"/>
     </g>
-    <path d="M58,118 Q84,82 108,68" fill="none" stroke="#e3a832" stroke-width="3" stroke-dasharray="5 4"/>
-    <circle cx="58" cy="118" r="6" fill="#e87b24" stroke="#241d18" stroke-width="1.6" class="vg-cross-dish"/>
+    <g class="vg-shadow-lift">
+      <path d="M48,70 L60,70 A50,40 0 0,1 160,70 L172,70 L172,58 Q110,30 48,58 Z" fill="#141a3c" opacity="0.8"/>
+    </g>
+    <circle cx="110" cy="92" r="40" fill="none" stroke="#e3a832" stroke-width="1.6" class="vg-ink-ripple"/>
+  </svg>`,
+
+  // 3) 满一壶走一格：轮子把菜一格格送上去，翻在编钟架上；走满四格，钟自己响，钟声把菜送进浑仪
+  `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
+    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(108,161,147,0.09)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
+    <g transform="translate(66,94)"><g class="vg-wheel-spin">
+      <circle cx="0" cy="0" r="30" fill="none" stroke="#b98a3e" stroke-width="4"/>
+      <g stroke="#6b3d24" stroke-width="2"><line x1="-30" y1="0" x2="30" y2="0"/><line x1="0" y1="-30" x2="0" y2="30"/><line x1="-21" y1="-21" x2="21" y2="21"/><line x1="-21" y1="21" x2="21" y2="-21"/></g>
+    </g></g>
+    <circle cx="44" cy="76" r="5" fill="#ff9b29" stroke="#c63d2f" stroke-width="1.8" class="vg-spirit-hop"/>
+    <g transform="translate(128,92)">
+      <line x1="-14" y1="-14" x2="30" y2="-14" stroke="#e8583a" stroke-width="4"/>
+      <path d="M-8,-12 l-3,12 l10,0 z M6,-12 l-3,14 l10,0 z M20,-12 l-3,12 l10,0 z" fill="#b98a3e" stroke="#241d18" stroke-width="1.2"/>
+      <circle cx="8" cy="-4" r="16" fill="none" stroke="#ffd25a" stroke-width="1.6" class="vg-ink-ripple"/>
+    </g>
+    <g transform="translate(176,40)">
+      <circle cx="0" cy="0" r="14" fill="none" stroke="#b98a3e" stroke-width="2.4"/>
+      <ellipse cx="0" cy="0" rx="7" ry="14" fill="none" stroke="#8fd8b4" stroke-width="2"/>
+      <circle cx="0" cy="0" r="4" fill="#ff9b29"/>
+    </g>
+    <path d="M136,74 Q150,40 166,44" fill="none" stroke="#ff9b29" stroke-width="2.6" stroke-dasharray="5 4" class="vg-arc-flow"/>
   </svg>`,
 ];
 
 const TAB3_DENGSHI = [
-  // 1) 后台大风箱或移入寒月窗借东风
+  // 1) 换上木人影（换影人），按住手签抬槌、松手落槌：槌头的影子敲在画里的开市锣上
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
-    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(255,138,61,0.09)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g transform="translate(46,74)">
-      <rect x="-16" y="-20" width="28" height="40" rx="4" fill="#5e3723" stroke="#241d18" stroke-width="2"/>
-      <polygon points="12,-8 28,0 12,8" fill="#e3a832" stroke="#241d18" stroke-width="1.6"/>
+    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(58,74,134,0.12)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
+    <g transform="translate(70,84)">
+      <path d="M-12,40 L-9,-6 L9,-6 L12,40 Z" fill="#141a3c"/>
+      <circle cx="0" cy="-14" r="8" fill="#141a3c"/>
+      <rect x="-14" y="-26" width="28" height="6" rx="2" fill="#141a3c"/>
+      <g class="vg-puppet-push">
+        <line x1="6" y1="-4" x2="40" y2="-32" stroke="#141a3c" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="44" cy="-36" r="8" fill="#141a3c"/>
+      </g>
     </g>
-    <g stroke="#9fd6ff" stroke-width="2.8" stroke-linecap="round" class="vg-steam-puff">
-      <line x1="82" y1="54" x2="152" y2="54"/>
-      <line x1="90" y1="74" x2="176" y2="74"/>
-      <line x1="82" y1="94" x2="152" y2="94"/>
+    <g transform="translate(160,58)">
+      <rect x="-26" y="-22" width="52" height="58" rx="3" fill="none" stroke="#e8583a" stroke-width="3"/>
+      <circle cx="0" cy="10" r="18" fill="#d9a443" stroke="#b98a3e" stroke-width="2.4"/>
+      <circle cx="0" cy="10" r="26" fill="none" stroke="#ffd25a" stroke-width="1.8" class="vg-ink-ripple"/>
     </g>
-    <g class="vg-slide-move">
-      <rect x="76" y="18" width="16" height="26" rx="3" fill="#7cb8e8" stroke="#241d18" stroke-width="1.6"/>
+    <g transform="translate(26,22)">
+      <rect x="0" y="0" width="20" height="18" rx="4" fill="#f7eed6" stroke="#241d18" stroke-width="1.6" class="vg-pulse-click"/>
+      <path d="M6,12 L10,5 L14,12" fill="none" stroke="#c63d2f" stroke-width="2"/>
     </g>
   </svg>`,
 
-  // 2) 梨花竹火筒借风连点 8 盏鱼龙灯
+  // 2) 热菜一擦而过，鱼龙灯一盏引一盏；八灯齐明（有了气韵），再把菜轻轻送进龙眼
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
-    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(255,138,61,0.09)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g transform="translate(44,108)">
-      <rect x="-12" y="6" width="24" height="8" rx="2" fill="#402736" stroke="#241d18" stroke-width="1.6"/>
-      <rect x="-5" y="-12" width="10" height="20" rx="2" fill="#c63d2f" stroke="#241d18" stroke-width="1.6"/>
+    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(58,74,134,0.12)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
+    <g>
+      <circle cx="40" cy="112" r="8" fill="#ffd275" stroke="#c63d2f" stroke-width="1.6"/>
+      <circle cx="70" cy="96" r="8" fill="#ffd275" stroke="#c63d2f" stroke-width="1.6" class="vg-pulse-click"/>
+      <circle cx="100" cy="82" r="8" fill="#4b4363" stroke="#c63d2f" stroke-width="1.6" class="vg-lantern-glide"/>
+      <circle cx="130" cy="72" r="8" fill="#4b4363" stroke="#c63d2f" stroke-width="1.6"/>
     </g>
-    <path d="M44,94 Q102,42 174,48" fill="none" stroke="#ff9b29" stroke-width="2.4" stroke-dasharray="4 4"/>
-    <circle cx="80" cy="70" r="8" fill="#ffd275" stroke="#c63d2f" stroke-width="1.6" class="vg-hinge-pop"/>
-    <circle cx="110" cy="54" r="8" fill="#ffd275" stroke="#c63d2f" stroke-width="1.6" class="vg-hinge-pop"/>
-    <circle cx="142" cy="48" r="8" fill="#ffd275" stroke="#c63d2f" stroke-width="1.6" class="vg-hinge-pop"/>
-    <circle cx="174" cy="48" r="8" fill="#ffd275" stroke="#c63d2f" stroke-width="1.6" class="vg-hinge-pop"/>
+    <path d="M26,124 Q50,104 70,96" fill="none" stroke="#ff9b29" stroke-width="2.4" stroke-dasharray="4 4" class="vg-arc-flow"/>
+    <g transform="translate(176,46)">
+      <path d="M-26,8 Q-10,-14 18,-6 L28,-2 L16,6 Q0,18 -26,8 Z" fill="#e9a33b" stroke="#241d18" stroke-width="1.8"/>
+      <circle cx="4" cy="-2" r="5" fill="#fff" stroke="#241d18" stroke-width="1.4"/>
+      <circle cx="4" cy="-2" r="10" fill="none" stroke="#ffd25a" stroke-width="1.8" class="vg-target-ring"/>
+    </g>
   </svg>`,
 
-  // 3) 燕尾鸢直上点亮鳌山龙头主灯
+  // 3) 舞龙：龙珠在你手里——引着它一上一下穿过彩球圈，龙身就舞成一串"8"字
   `<svg class="vignette-svg" viewBox="0 0 220 148" aria-hidden="true">
-    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(227,168,50,0.09)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
-    <g transform="translate(154,48)">
-      <polygon points="0,-16 14,-5 10,12 -10,12 -14,-5" fill="#ffc95c" stroke="#c63d2f" stroke-width="2"/>
-      <circle cx="0" cy="0" r="24" fill="none" stroke="#ffd25a" stroke-width="2" stroke-dasharray="4 4" class="vg-ink-ripple"/>
-    </g>
-    <g transform="translate(64,104)" class="vg-kite-rise">
-      <polygon points="0,-10 22,6 -22,6" fill="#f5dfae" stroke="#4c2d1f" stroke-width="1.8"/>
-      <circle cx="0" cy="-14" r="5" fill="#e87b24" stroke="#241d18" stroke-width="1.4"/>
+    <rect x="8" y="8" width="204" height="132" rx="10" fill="rgba(227,168,50,0.08)" stroke="rgba(166,110,70,0.28)" stroke-width="1.2"/>
+    <circle cx="70" cy="58" r="12" fill="none" stroke="#ffd36b" stroke-width="3"/>
+    <circle cx="110" cy="96" r="12" fill="none" stroke="#ffd36b" stroke-width="3"/>
+    <circle cx="150" cy="58" r="12" fill="none" stroke="#ffd36b" stroke-width="3" class="vg-pulse-click"/>
+    <path d="M20,96 C40,96 50,58 70,58 C90,58 90,96 110,96 C130,96 134,62 146,58" fill="none" stroke="#e9a33b" stroke-width="9" stroke-linecap="round"/>
+    <path d="M20,96 C40,96 50,58 70,58 C90,58 90,96 110,96 C130,96 134,62 146,58" fill="none" stroke="#d8442b" stroke-width="2" stroke-dasharray="3 5"/>
+    <circle cx="160" cy="54" r="6" fill="#ff9b29" stroke="#c63d2f" stroke-width="2" class="vg-spirit-hop"/>
+    <g transform="translate(182,92)">
+      <rect x="0" y="0" width="18" height="26" rx="9" fill="#f7eed6" stroke="#241d18" stroke-width="1.8"/>
+      <path d="M1,11 L17,11 M9,1 L9,11" stroke="#241d18" stroke-width="1.3"/>
     </g>
   </svg>`,
 ];
@@ -248,9 +274,12 @@ const ALL_TABS = [TAB0_FANLOU, TAB1_BIANHE, TAB2_JIGUAN, TAB3_DENGSHI];
 const STRIP_ICONS_BY_THEATER = {
   'leaf-bianhe': [
     `<svg viewBox="0 0 36 28" width="30" height="24" aria-hidden="true">
-      <polygon points="3,5 17,9 17,24 3,21" fill="rgba(246,238,220,0.22)" stroke="#e3a832" stroke-width="1.8"/>
-      <polygon points="33,5 19,9 19,24 33,21" fill="rgba(246,238,220,0.22)" stroke="#e3a832" stroke-width="1.8"/>
-      <circle cx="18" cy="16" r="4" fill="#c63d2f" stroke="#ffd56b" stroke-width="1.6"/>
+      <circle cx="21" cy="12" r="9.2" fill="rgba(170,220,225,0.35)" stroke="#c63d2f" stroke-width="2.2"/>
+      <circle cx="21" cy="12" r="11" fill="none" stroke="#e3a832" stroke-width="0.9"/>
+      <path d="M14.6,15 Q21,8.6 27.4,15" fill="none" stroke="#e3a832" stroke-width="1.6"/>
+      <line x1="21" y1="22.5" x2="21" y2="27" stroke="#7c4b2e" stroke-width="1.8"/>
+      <path d="M3.5,21 Q7.5,11.5 14.5,12.2" fill="none" stroke="#ffd56b" stroke-width="1.3" stroke-dasharray="2 2"/>
+      <circle cx="4.6" cy="20.6" r="2.6" fill="#ff9b29" stroke="#c63d2f" stroke-width="0.8"/>
     </svg>`,
     `<svg viewBox="0 0 36 28" width="30" height="24" aria-hidden="true">
       <line x1="4" y1="6" x2="32" y2="6" stroke="#e3a832" stroke-width="2"/>
@@ -258,9 +287,10 @@ const STRIP_ICONS_BY_THEATER = {
       <polygon points="18,13 26,25 10,25" fill="rgba(255,213,107,0.45)"/>
     </svg>`,
     `<svg viewBox="0 0 36 28" width="30" height="24" aria-hidden="true">
-      <circle cx="11" cy="17" r="7" fill="none" stroke="#e3a832" stroke-width="2"/>
-      <path d="M16,13 Q23,5 29,11" fill="none" stroke="#ff9b29" stroke-width="2"/>
-      <polygon points="29,6 34,11 31,17 25,15" fill="#76b8f5" stroke="#fff" stroke-width="1"/>
+      <path d="M9,14 A9,9 0 0,1 27,14" fill="none" stroke="#e3a832" stroke-width="2.6"/>
+      <path d="M9,14 A9,9 0 0,0 27,14" fill="none" stroke="#7cb8e8" stroke-width="1.8" stroke-dasharray="2.5 2"/>
+      <line x1="2" y1="14" x2="34" y2="14" stroke="#e9f6ff" stroke-width="1.2"/>
+      <circle cx="18" cy="16" r="3" fill="#ff9b29"/>
     </svg>`,
   ],
   'leaf-jiguan': [
@@ -293,8 +323,10 @@ const STRIP_ICONS_BY_THEATER = {
       <circle cx="27" cy="15" r="4" fill="#ffd275" stroke="#c63d2f" stroke-width="1.4"/>
     </svg>`,
     `<svg viewBox="0 0 36 28" width="30" height="24" aria-hidden="true">
-      <polygon points="6,20 14,13 22,20" fill="#f5dfae" stroke="#ffd56b" stroke-width="1.4"/>
-      <polygon points="26,5 32,10 29,17 23,15" fill="#ffc95c" stroke="#c63d2f" stroke-width="1.5"/>
+      <polygon points="3,3 10,3 11,9 2,9" fill="#e8583a" stroke="#ffd56b" stroke-width="1"/>
+      <path d="M10,23 q3,-5 8,-3 q4,-5 8,0 q4,0 3,4 l-19,0 z" fill="#141a3c" stroke="#ffd56b" stroke-width="1"/>
+      <circle cx="28" cy="8" r="4.2" fill="#fff" stroke="#ffd56b" stroke-width="1.4"/>
+      <circle cx="28" cy="8" r="1.6" fill="#241d18"/>
     </svg>`,
   ],
 };

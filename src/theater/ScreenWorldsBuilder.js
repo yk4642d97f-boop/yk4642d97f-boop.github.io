@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { FLOOR_LAYOUT, SONG_PALETTE } from '../config/songPalette.js';
 import { KP, PAT, PROJ, Sculptor, kitMaterial, createKitMaterial } from '../art/ClayKit.js';
 import * as D from '../art/Decor.js';
-import { figure } from '../art/Figures.js';
+import { figure, folkFigure } from '../art/Figures.js';
 import { attachIndicators } from '../world/SongPropsBuilder.js';
+import { sculptDragonHead, DRAGON_EYE_LOCAL, DRAGON_EYE_OUT, LEAF_HEAD_SCALE } from './DragonFlight.js';
 import {
   createCalligraphyPlaqueTexture,
   createFrostVeilTexture,
@@ -195,53 +196,91 @@ export function buildThreeScreenWorlds() {
 }
 
 // ===========================================================================
-// 第二折：汴河冰渡
+// 第二折：汴河虹桥 —— 镜花水月（半座虹桥 + 半个倒影 = 一轮满月）
 // ===========================================================================
+/**
+ * 画中之水，倒影即真：冰封时河面不照影，桥只有半座；冰一化，倒影补上另一半，桥洞便成了一轮满月。
+ * 月是闭合的圆 —— 石拱从上面封住了月心，唯一的入口是那半个倒影：热菜得扎进水里，借"月引潮汐"被吸进月心。
+ * 坐标（屏风局部）：河面 y = RIVER_Y，月心 (0, RIVER_Y)，内半径 R_IN（桥洞），外半径 R_OUT（拱券）。
+ */
+export const BIANHE = {
+  RIVER_Y: 3.8,
+  END_Y: 6.4, // 桥两头被画框裁断处的桥面高度（像清明上河图里伸出卷外的桥）
+  WATER_X: 11.7,
+  R_IN: 3.2,
+  R_OUT: 3.85,
+  DECK_TOP: 8.3,
+  DECK_X: 11.9,
+  BOAT_MIN_X: -10.4,
+  BOAT_MAX_X: -5.4,
+  WATER_BACK_Z: -1.2,
+};
+
+/** 桥面（可站立）的高度曲线：拱顶高、两头低的驼峰，两头一直伸到画框外 */
+export function bianheDeckY(x) {
+  const { END_Y, DECK_TOP } = BIANHE;
+  const ax = Math.min(1, Math.abs(x) / 11.65);
+  return END_Y + (DECK_TOP - END_Y) * (1 - ax * ax);
+}
+
+function createRiverWaterMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uMoon: { value: 0 }, uPhase: { value: 0 }, uFlow: { value: -1 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uAlpha;
+      uniform float uMoon;
+      uniform float uPhase;
+      uniform float uFlow;
+      varying vec2 vUv;
+      void main() {
+        vec3 deep = vec3(0.05, 0.28, 0.38);
+        vec3 shallow = vec3(0.30, 0.70, 0.74);
+        vec3 col = mix(deep, shallow, smoothstep(0.0, 1.0, vUv.y));
+        // 水纹顺着河往下游走：uPhase 由引擎按流向累加（河掉头时先慢、停、再反着走）
+        float w = sin(vUv.x * 52.0 - uPhase + sin(vUv.y * 11.0 + uTime * 0.8) * 1.6);
+        float line = smoothstep(0.88, 0.99, w) * smoothstep(0.08, 0.3, vUv.y);
+        // 顺流的长白道：前头尖、后头散，一眼看得出水往哪边去
+        float s = fract(vUv.x * 7.0 - uPhase * 0.16 + vUv.y * 1.3 + floor(vUv.y * 5.0) * 0.37);
+        float dirS = uFlow >= 0.0 ? 1.0 - s : s;
+        float streak = smoothstep(0.0, 0.05, dirS) * (1.0 - smoothstep(0.05, 0.42, dirS)) * smoothstep(0.15, 0.55, vUv.y) * abs(uFlow);
+        col = mix(col, vec3(0.92, 0.98, 1.0), line * 0.32 + streak * 0.3);
+        col = mix(col, vec3(0.96, 1.0, 1.0), smoothstep(0.94, 1.0, vUv.y) * 0.55);
+        // 满月时，月心附近的水泛起一圈暖光（月引潮汐）
+        vec2 d = (vUv - vec2(0.5, 1.0)) * vec2(4.0, 1.0);
+        float glow = exp(-dot(d, d) * 2.2) * uMoon;
+        col += vec3(1.0, 0.86, 0.5) * glow * 0.35;
+        gl_FragColor = vec4(col, uAlpha * (0.16 + 0.16 * (1.0 - vUv.y) + line * 0.25 + streak * 0.22));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+}
+
 function buildBianheLeaf() {
   const leafId = 'leaf-bianhe';
   const root = new THREE.Group();
+  const { RIVER_Y, WATER_X, R_IN, R_OUT, DECK_X } = BIANHE;
   const { bgMat: skyMat } = addSongPavilionShell(root, { theme: 'bianhe', plaqueText: '汴 河 津', pillarColor: KP.teal, lanternSkin: 'blueStripe', wallColor: 0xd4ecf7 });
 
+  // ------------------------------------------------------------------ 河床与对岸（对岸在水后，只作景）
   const S = new Sculptor();
-  // 河道
-  const riverMat = kitMaterial();
-  S.box(24, 1.1, 4.8, { r: 0.06, color: KP.teal, color2: 0x8fe0dc, pat: PAT.ZIGZAG, patScale: 2.2, aspect: 2.2, proj: PROJ.TOP, rough: 0.3 }, [0, 0.25, 0]);
-  // 码头（右）
-  S.box(5.8, 2.2, 4.4, { r: 0.1, color: KP.stone, color2: KP.stoneShadow, pat: PAT.BRICK, patScale: 2.6, aspect: 0.5, proj: PROJ.FRONT }, [9.1, 1.3, -0.2]);
-  S.box(6.0, 0.14, 4.6, { r: 0.05, color: KP.creamLight }, [9.1, 2.45, -0.2]);
-  for (const bx of [6.6, 11.4]) {
-    S.puck(0.18, 0.5, { color: KP.woodDark, seg: 10 }, [bx, 2.75, 1.8]);
-    S.torus(0.2, 0.05, { color: 0xb08a5a, tseg: 12 }, [bx, 2.75, 1.8], [Math.PI / 2, 0, 0]);
-  }
-  // 虹桥：逐板拼出的木拱 + 朱栏
-  const bridgeCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-4.2, 2.1, 0),
-    new THREE.Vector3(1.5, 7.6, 0),
-    new THREE.Vector3(7.6, 9.6, 0),
-    new THREE.Vector3(11.4, 9.6, 0),
-  ]);
-  const N = 34;
-  for (let i = 0; i <= N; i++) {
-    const t = i / N;
-    const p = bridgeCurve.getPointAt(t);
-    const tan = bridgeCurve.getTangentAt(t);
-    const ang = Math.atan2(tan.y, tan.x);
-    S.box(0.5, 0.16, 2.5, { r: 0.04, color: i % 2 ? KP.woodLight : KP.honey }, [p.x, p.y - 0.06, 0], [0, 0, ang]);
-  }
-  const railPts = [];
-  for (let i = 0; i <= 12; i++) {
-    const p = bridgeCurve.getPointAt(i / 12);
-    railPts.push([p.x, p.y + 0.85, 1.18]);
-    S.box(0.1, 0.8, 0.1, { r: 0.03, color: KP.coral }, [p.x, p.y + 0.42, 1.18]);
-    S.sphere(0.07, { color: KP.gold, metal: 0.4, ws: 8, hs: 6 }, [p.x, p.y + 0.9, 1.18]);
-    S.box(0.1, 0.8, 0.1, { r: 0.03, color: KP.coral }, [p.x, p.y + 0.42, -1.18]);
-  }
-  S.tube(railPts, 0.07, { color: KP.coral, rseg: 6 });
-  S.tube(railPts.map(([x, y, z]) => [x, y, -z]), 0.07, { color: KP.coral, rseg: 6 });
-  // 桥洞下的拱券
-  S.tube([[-3.6, 2.0, 0], [0.0, 5.0, 0], [3.4, 6.6, 0], [5.6, 7.4, 0]], 0.18, { color: KP.woodDark, rseg: 8 });
-  // 岸柳
-  S.push([-9.8, 1.8, -1.6]);
+  const { WATER_BACK_Z } = BIANHE;
+  const farZ0 = -2.2;
+  const farD = WATER_BACK_Z - farZ0;
+  S.box(23.6, 0.95, farD, { r: 0.06, color: KP.stone, color2: KP.stoneShadow, pat: PAT.BRICK, patScale: 2.4, aspect: 0.5, proj: PROJ.FRONT }, [0, RIVER_Y + 0.15, farZ0 + farD / 2]);
+  S.box(23.7, 0.14, farD + 0.1, { r: 0.05, color: KP.creamLight }, [0, 4.4, farZ0 + farD / 2]);
+  S.box(23.4, 0.22, 2.35 - WATER_BACK_Z, { r: 0.05, color: KP.tealDeep, color2: 0x2b5f66, pat: PAT.COBBLE, patScale: 1.8, proj: PROJ.TOP }, [0, -0.06, (2.35 + WATER_BACK_Z) / 2]);
+  // 对岸：垂柳、渡口灯、茶摊、酒旗
+  S.push([-9.6, 4.45, -1.75]);
   S.tube([[0, 0, 0], [0.3, 2.4, 0], [0.9, 4.2, 0]], 0.16, { color: KP.woodDeep, rseg: 7 });
   for (let k = 0; k < 9; k++) {
     const x = 0.2 + k * 0.32;
@@ -249,75 +288,176 @@ function buildBianheLeaf() {
   }
   S.sphere(1.4, { color: KP.leaf, color2: 0x9ad986, pat: PAT.SPRINKLE, patScale: 4, ws: 14, hs: 10, sway: 0.3 }, [1.0, 4.6, 0], null, [1.3, 0.7, 0.9]);
   S.pop();
-  root.add(S.build(riverMat, { name: 'bianhe-static' }));
-
-  const iceSheetMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(23.6, 0.36, 4.6),
-    new THREE.MeshStandardMaterial({ color: 0xd6f0ff, roughness: 0.15, metalness: 0.05, emissive: 0x7fb9e8, emissiveIntensity: 0.25, transparent: true, opacity: 0.82 })
+  S.cyl(0.07, 0.09, 2.6, { color: KP.woodDark, seg: 8 }, [-6.6, 4.45 + 1.3, -1.8]);
+  S.push([-6.6, 4.45 + 2.45, -1.55]);
+  D.lantern(S, { shape: 'cyl', skin: 'blueStripe', s: 0.8, glow: 0.7 });
+  S.pop();
+  S.push([8.6, 4.45, -1.85]);
+  D.marketStall(S, { w: 2.2, c1: KP.cobalt, c2: KP.white, goods: 'pottery', cloth: KP.coral, seed: 63, sign: false });
+  S.pop();
+  S.cyl(0.05, 0.06, 3.4, { color: KP.woodDark, seg: 8 }, [6.4, 4.45 + 1.7, -1.7]);
+  S.box(0.8, 1.6, 0.04, { r: 0.02, color: KP.coral, color2: KP.butter, pat: PAT.STRIPE_U, patScale: 3 }, [6.85, 4.45 + 2.6, -1.68]);
+  root.add(S.build(M(), { name: 'bianhe-banks' }));
+  // 水底衬：画里的河是"一条亮带"，倒影要衬在天光里才看得清
+  const riverBack = new THREE.Mesh(
+    new THREE.PlaneGeometry(23.4, RIVER_Y + 0.1),
+    new THREE.MeshBasicMaterial({ color: 0xa9dcdf })
   );
-  iceSheetMesh.position.set(0, 0.96, 0.05);
+  riverBack.position.set(0, (RIVER_Y - 0.1) / 2 - 0.05, WATER_BACK_Z + 0.02);
+  riverBack.userData.inkKeep = true;
+  root.add(riverBack);
+
+  // ------------------------------------------------------------------ 虹桥（石拱桥心 + 叠梁木引桥）
+  const B = new Sculptor();
+  // 拱顶实心段：拱背与桥面之间
+  {
+    const crown = new THREE.Shape();
+    const N = 18;
+    crown.moveTo(-R_OUT, RIVER_Y);
+    for (let i = 0; i <= N; i++) {
+      const x = -R_OUT + (2 * R_OUT * i) / N;
+      crown.lineTo(x, bianheDeckY(x) - 0.3);
+    }
+    crown.lineTo(R_OUT, RIVER_Y);
+    crown.absarc(0, RIVER_Y, R_OUT, 0, Math.PI, false);
+    B.extrude(crown, 2.5, { color: KP.stone, color2: KP.stoneShadow, pat: PAT.BRICK, patScale: 2.6, aspect: 0.5, proj: PROJ.FRONT, curveSeg: 40 }, [0, 0, 0]);
+  }
+  // 拱券：十五块楔石 + 龙门石（吸水兽）
+  const VN = 15;
+  for (let i = 0; i < VN; i++) {
+    const a = (Math.PI * (i + 0.5)) / VN;
+    const rm = (R_IN + R_OUT) / 2;
+    const isKey = i === (VN - 1) / 2;
+    B.box(isKey ? 0.85 : 0.66, R_OUT - R_IN + (isKey ? 0.18 : 0), 2.8, { r: 0.06, color: i % 2 ? KP.creamLight : KP.stoneWarm }, [Math.cos(a) * rm, RIVER_Y + Math.sin(a) * rm, 0], [0, 0, a - Math.PI / 2]);
+  }
+  {
+    const ky = RIVER_Y + (R_IN + R_OUT) / 2;
+    B.sphere(0.26, { color: KP.stoneGrey, ws: 12, hs: 10 }, [0, ky - 0.05, 1.48], null, [1.1, 0.9, 0.8]);
+    B.sphere(0.12, { color: KP.stoneGrey, ws: 10, hs: 8 }, [0, ky - 0.2, 1.66], null, [1.3, 0.8, 1]);
+    for (const sx of [-1, 1]) {
+      B.sphere(0.055, { color: KP.ink, ws: 8, hs: 6 }, [sx * 0.11, ky + 0.04, 1.7]);
+      B.cone(0.06, 0.18, { color: KP.stoneGrey, seg: 6 }, [sx * 0.16, ky + 0.22, 1.5], [0, 0, sx * -0.4]);
+    }
+  }
+  // 桥面板
+  const DN = 32;
+  for (let i = 0; i < DN; i++) {
+    const x0 = -DECK_X + (2 * DECK_X * i) / DN;
+    const x1 = -DECK_X + (2 * DECK_X * (i + 1)) / DN;
+    const y0 = bianheDeckY(x0);
+    const y1 = bianheDeckY(x1);
+    const ang = Math.atan2(y1 - y0, x1 - x0);
+    const len = Math.hypot(x1 - x0, y1 - y0) + 0.04;
+    B.box(len, 0.3, 3.0, { r: 0.04, color: i % 2 ? KP.woodLight : KP.honey, color2: KP.woodDark, pat: PAT.PLANK, patScale: 3, proj: PROJ.TOP }, [(x0 + x1) / 2, (y0 + y1) / 2 - 0.15, 0], [0, 0, ang]);
+  }
+  // 朱栏
+  const railF = [];
+  const railB = [];
+  for (let i = 0; i <= 16; i++) {
+    const x = -11.5 + (23 * i) / 16;
+    const y = bianheDeckY(x);
+    railF.push([x, y + 0.85, 1.4]);
+    railB.push([x, y + 0.85, -1.4]);
+    for (const z of [1.4, -1.4]) B.box(0.1, 0.82, 0.1, { r: 0.03, color: KP.coral }, [x, y + 0.42, z]);
+    B.sphere(0.07, { color: KP.gold, metal: 0.4, ws: 8, hs: 6 }, [x, y + 0.9, 1.4]);
+  }
+  B.tube(railF, 0.07, { color: KP.coral, rseg: 6 });
+  B.tube(railB, 0.07, { color: KP.coral, rseg: 6 });
+  // 叠梁木撑（虹桥式斜撑）：从拱脚外侧斜搭到引桥腰，托住两头的木引桥
+  for (const sx of [-1, 1]) {
+    for (const z of [-1.1, 1.1]) {
+      B.tube([[sx * (R_OUT + 0.35), RIVER_Y + 0.15, z], [sx * 6.0, bianheDeckY(6.0) - 0.9, z], [sx * 8.2, bianheDeckY(8.2) - 0.32, z]], 0.12, { color: KP.woodDark, rseg: 6 });
+    }
+    for (const bx of [6.0, 8.2, 10.6]) B.box(0.22, 0.22, 2.6, { r: 0.05, color: KP.woodDeep }, [sx * bx, bianheDeckY(bx) - 0.42, 0]);
+  }
+  const bridgeMesh = B.build(M(), { name: 'bianhe-bridge' });
+  root.add(bridgeMesh);
+
+  // 桥心灯柱 + 桥灯（随复活转暖）
+  const lampS = new Sculptor();
+  lampS.cyl(0.08, 0.1, 2.0, { color: KP.woodDark, seg: 8 }, [1.9, bianheDeckY(1.9) + 1.0, -1.25]);
+  lampS.box(0.7, 0.08, 0.08, { r: 0.03, color: KP.woodDark }, [1.9, bianheDeckY(1.9) + 1.98, -1.25]);
+  root.add(lampS.build(M(), { name: 'bridge-lamp-post' }));
+  const bridgeLanternMat = new THREE.MeshStandardMaterial({ color: 0x95b8d9, emissive: 0x4574a3, emissiveIntensity: 0.85, roughness: 0.6 });
+  const bridgeLantern = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 12), bridgeLanternMat);
+  bridgeLantern.scale.set(1, 1.2, 1);
+  bridgeLantern.position.set(2.2, bianheDeckY(1.9) + 1.6, -1.25);
+  root.add(bridgeLantern);
+
+  // 桥上看客（清明上河图里挤在虹桥上看船的人）
+  const watchers = [];
+  [[-4.7, 3], [-2.1, 6], [1.0, 1], [4.6, 8]].forEach(([wx, idx], i) => {
+    const WS = new Sculptor();
+    folkFigure(WS, idx, { arms: i % 2 ? 'wave' : 'front' });
+    const m = WS.build(M(), { name: 'bridge-watcher' });
+    m.scale.setScalar(0.78);
+    m.position.set(wx, bianheDeckY(wx), -0.85);
+    m.rotation.y = wx < 0 ? 0.35 : -0.35;
+    m.userData.baseY = bianheDeckY(wx);
+    m.userData.phase = i * 1.3;
+    root.add(m);
+    watchers.push(m);
+  });
+
+  // ------------------------------------------------------------------ 冰 / 水 / 倒影 / 月
+  const iceMat = new THREE.MeshStandardMaterial({ color: 0xe0f3ff, roughness: 0.18, metalness: 0.05, emissive: 0x7fb9e8, emissiveIntensity: 0.22, transparent: true, opacity: 0.95 });
+  const iceDepth = 2.35 - BIANHE.WATER_BACK_Z;
+  const iceSheetMesh = new THREE.Mesh(new THREE.BoxGeometry(2 * WATER_X, RIVER_Y + 0.37, iceDepth), iceMat);
+  iceSheetMesh.position.set(0, (RIVER_Y + 0.22 - 0.15) / 2, (2.35 + BIANHE.WATER_BACK_Z) / 2);
   iceSheetMesh.receiveShadow = true;
   iceSheetMesh.userData.inkKeep = true;
   {
     const C = new Sculptor();
+    const fz = iceDepth / 2 + 0.01;
+    for (let k = 0; k < 15; k++) {
+      const x = -WATER_X + 0.8 + k * 1.6;
+      C.tube([[x, 0.3 - RIVER_Y / 2, fz], [x + 0.5, 1.2 - RIVER_Y / 2, fz], [x + 0.1, 2.3 - RIVER_Y / 2, fz], [x + 0.7, RIVER_Y / 2, fz]], 0.03, { color: KP.white, rseg: 4, glow: 0.35 });
+    }
     for (let k = 0; k < 9; k++) {
-      const x = -10 + k * 2.4;
-      C.tube([[x, 0.19, -1.6], [x + 0.6, 0.19, -0.2], [x + 0.2, 0.19, 1.1], [x + 0.9, 0.19, 2.0]], 0.025, { color: KP.white, rseg: 4, glow: 0.3 });
+      const x = -WATER_X + 1.2 + k * 2.6;
+      C.tube([[x, RIVER_Y / 2 + 0.2, -iceDepth / 2 + 0.2], [x + 0.6, RIVER_Y / 2 + 0.2, -0.3], [x + 0.2, RIVER_Y / 2 + 0.2, 0.6], [x + 0.9, RIVER_Y / 2 + 0.2, iceDepth / 2 - 0.1]], 0.025, { color: KP.white, rseg: 4, glow: 0.3 });
     }
     iceSheetMesh.add(C.build(M(), { name: 'ice-cracks', cast: false }));
   }
   root.add(iceSheetMesh);
 
-  // 桥头灯柱 + 渡口灯（随复活变暖）
-  const lampS = new Sculptor();
-  lampS.cyl(0.08, 0.1, 2.4, { color: KP.woodDark, seg: 8 }, [7.6, 10.6, -1.1]);
-  lampS.box(0.7, 0.08, 0.08, { r: 0.03, color: KP.woodDark }, [7.6, 11.78, -1.1]);
-  root.add(lampS.build(M(), { name: 'bridge-lamp-post' }));
-  const bridgeLanternMat = new THREE.MeshStandardMaterial({ color: 0x95b8d9, emissive: 0x4574a3, emissiveIntensity: 0.85, roughness: 0.6 });
-  const bridgeLantern = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), bridgeLanternMat);
-  bridgeLantern.scale.set(1, 1.2, 1);
-  bridgeLantern.position.set(7.6, 11.4, -1.1);
-  root.add(bridgeLantern);
+  const waterMat = createRiverWaterMaterial();
+  const waterGroup = new THREE.Group();
+  waterGroup.visible = false;
+  const waterFront = new THREE.Mesh(new THREE.PlaneGeometry(2 * WATER_X, RIVER_Y + 0.15), waterMat);
+  waterFront.position.set(0, (RIVER_Y - 0.15) / 2, 2.36);
+  waterFront.renderOrder = 3;
+  const waterTopMat = new THREE.MeshBasicMaterial({ color: 0x8fd6d6, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const waterTop = new THREE.Mesh(new THREE.PlaneGeometry(2 * WATER_X, iceDepth), waterTopMat);
+  waterTop.rotation.x = -Math.PI / 2;
+  waterTop.position.set(0, RIVER_Y - 0.02, (2.35 + BIANHE.WATER_BACK_Z) / 2);
+  waterGroup.add(waterFront, waterTop);
+  root.add(waterGroup);
 
-  // 撑篙船夫（渡口等菜的人）
-  const ferryman = new THREE.Group();
-  {
-    const F = new Sculptor();
-    const a = figure(F, { robe: KP.cobalt, robe2: KP.white, robePat: PAT.STRIPE_V, robePatScale: 6, hat: 'straw', hairStyle: 'topknot', arms: 'hold', face: 'smile', skin: KP.skinTan });
-    F.cyl(0.03, 0.03, 3.2, { color: KP.woodLight, seg: 6 }, [a.hands.R[0], a.hands.R[1] - 0.2, a.hands.R[2]], [0.25, 0, 0.15]);
-    ferryman.add(F.build(M(), { name: 'ferryman' }));
-  }
-  ferryman.position.set(9.6, 9.5, -0.8);
-  ferryman.rotation.y = -0.7;
-  root.add(ferryman);
+  // 倒影：同一份桥的几何，沿河面镜像（y' = 2·RIVER_Y - y），染上水色
+  const reflectionMat = createKitMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, name: 'bianhe-reflection' });
+  reflectionMat.color.setHex(0xc4e6e2);
+  const reflection = new THREE.Group();
+  reflection.position.y = 2 * RIVER_Y;
+  reflection.scale.y = -1;
+  reflection.visible = false;
+  const bridgeReflection = new THREE.Mesh(bridgeMesh.geometry, reflectionMat);
+  bridgeReflection.position.z = -0.25;
+  reflection.add(bridgeReflection);
+  root.add(reflection);
 
-  const goalBeacon = new THREE.Mesh(
-    new THREE.TorusGeometry(0.95, 0.07, 10, 32),
-    new THREE.MeshBasicMaterial({ color: 0x76b8f5, transparent: true, opacity: 0.78 })
-  );
-  goalBeacon.position.set(7.6, 10.25, 0.35);
-  goalBeacon.rotation.x = Math.PI / 2;
+  // 月：拱券金圈 + 月心清光
+  const moonRingMat = new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const moonRing = new THREE.Mesh(new THREE.TorusGeometry((R_IN + R_OUT) / 2, 0.11, 10, 64), moonRingMat);
+  moonRing.position.set(0, RIVER_Y, 1.5);
+  const moonDiscMat = new THREE.MeshBasicMaterial({ color: 0xfff1c6, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const moonDisc = new THREE.Mesh(new THREE.CircleGeometry(R_IN, 56), moonDiscMat);
+  moonDisc.position.set(0, RIVER_Y, -0.6);
+  root.add(moonRing, moonDisc);
+
+  const goalBeacon = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.07, 10, 32), new THREE.MeshBasicMaterial({ color: 0x76b8f5, transparent: true, opacity: 0.0 }));
+  goalBeacon.position.set(0, RIVER_Y, 0.35);
   root.add(goalBeacon);
-
-  const iceDomeMesh = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1.85, 1),
-    new THREE.MeshStandardMaterial({ color: 0xc9ecff, emissive: 0x5c9fd8, emissiveIntensity: 0.4, transparent: true, opacity: 0.55, roughness: 0.1, flatShading: true })
-  );
-  iceDomeMesh.position.set(7.6, 10.35, 0);
-  root.add(iceDomeMesh);
-
-  const bridgeTetherMat = new THREE.MeshStandardMaterial({ color: 0x8bc7ff, emissive: 0x4b94d4, emissiveIntensity: 0.5, transparent: true, opacity: 0.65 });
-  const bridgeTether = new THREE.Mesh(
-    new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3([new THREE.Vector3(3.2, 6.2, 0.6), new THREE.Vector3(5.4, 8.8, 0.6), new THREE.Vector3(7.6, 10.25, 0.45)]),
-      16,
-      0.06,
-      6,
-      false
-    ),
-    bridgeTetherMat
-  );
-  root.add(bridgeTether);
 
   const warmLight = new THREE.PointLight(0xffb554, 0.65, 36);
   warmLight.position.set(0, 11.5, 5.2);
@@ -325,96 +465,70 @@ function buildBianheLeaf() {
 
   const vessels = [];
 
-  // 冰撬
-  {
-    const g = new THREE.Group();
-    const V = new Sculptor();
-    V.box(2.1, 0.24, 1.3, { r: 0.08, color: KP.coral, color2: KP.butter, pat: PAT.STRIPE_U, patScale: 3 }, [0, 0.38, 0]);
-    V.box(1.5, 0.12, 0.9, { r: 0.05, color: KP.white, color2: KP.cobalt, pat: PAT.GINGHAM, patScale: 3 }, [0, 0.54, 0]);
-    for (const sz of [-0.5, 0.5]) {
-      V.tube([[-1.2, 0.35, sz], [-1.1, 0.12, sz], [0.9, 0.1, sz], [1.25, 0.32, sz], [1.15, 0.5, sz]], 0.05, { color: KP.white, metal: 0.5, rough: 0.3, rseg: 6 });
-      for (const sx of [-0.6, 0.6]) V.box(0.07, 0.22, 0.07, { r: 0.02, color: KP.woodDark }, [sx, 0.22, sz]);
-    }
-    g.add(V.build(M(), { name: 'ice-sled' }));
-    attachVesselIndicators(g, 'move-lr', 0.5, 1.7);
-    g.position.set(-6.5, 1.15, 0);
-    root.add(g);
-    vessels.push({ id: 'bianhe-sled', leafId, kind: 'iceSled', name: '汴河冰撬', floor: 1, lx: -6.5, ly: 1.15, minX: -10.5, maxX: 10.5, minY: 1.15, maxY: 1.15, width: 2.2, height: 0.52, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
-  }
-
-  // 破冰风帆舫
+  // 冰封篷船（清明上河图里汴河上的客船）：船头蹲着撑篙的船家
+  let boatReflection = null;
+  let ferryman = null;
   {
     const g = new THREE.Group();
     const V = new Sculptor();
     V.lathe([[0, 0], [0.5, 0.02], [0.66, 0.3], [0.68, 0.62], [0, 0.6]], { color: KP.woodLight, color2: KP.woodDark, pat: PAT.BANDS_V, patScale: 3, seg: 18 }, [0, 0.1, 0], [0, 0, Math.PI / 2], [1, 1.75, 1]);
     V.box(2.5, 0.12, 1.2, { r: 0.05, color: KP.coral }, [0, 0.76, 0]);
-    V.box(0.9, 0.6, 0.9, { r: 0.08, color: KP.cream, color2: KP.coral, pat: PAT.STRIPE_U, patScale: 2 }, [-0.55, 1.1, 0]);
-    V.box(1.1, 0.12, 1.1, { r: 0.05, color: KP.coralDeep }, [-0.55, 1.45, 0]);
-    V.cyl(0.05, 0.07, 2.8, { color: KP.woodDark, seg: 8 }, [0.15, 2.1, -0.15]);
-    V.sphere(0.08, { color: KP.gold, metal: 0.4, ws: 8, hs: 6 }, [0.15, 3.52, -0.15]);
-    for (let k = 0; k < 4; k++) V.sphere(0.06, { color: 0xff7a2a, glow: 1.3, ws: 8, hs: 6 }, [-0.4 + k * 0.1, 0.92, 0.45]);
-    const sail = new THREE.Shape();
-    sail.moveTo(0, 0);
-    sail.lineTo(1.5, 0.1);
-    sail.quadraticCurveTo(1.6, 1.2, 1.2, 2.2);
-    sail.lineTo(0, 2.3);
-    sail.closePath();
-    V.extrude(sail, 0.04, { color: KP.white, color2: KP.coral, pat: PAT.BANDS_V, patScale: 2.2, curveSeg: 8 }, [0.2, 1.1, 0.02], [0, 0.25, 0]);
-    g.add(V.build(M(), { name: 'sail-boat' }));
+    V.sphere(0.62, { color: KP.honey, color2: KP.woodDark, pat: PAT.WEAVE, patScale: 4, ws: 18, hs: 8, thetaLength: Math.PI / 2 }, [-0.3, 0.8, 0], null, [1.25, 0.72, 0.95]);
+    V.torus(0.6, 0.04, { color: KP.coralDeep, tseg: 18, arc: Math.PI }, [-0.95, 0.82, 0], [0, Math.PI / 2, 0], [1, 0.72, 1]);
+    for (let k = 0; k < 4; k++) V.sphere(0.06, { color: 0xff7a2a, glow: 1.3, ws: 8, hs: 6 }, [-0.6 + k * 0.12, 0.92, 0.52]);
+    const hullMesh = V.build(M(), { name: 'canopy-boat' });
+    g.add(hullMesh);
+    const FS = new Sculptor();
+    const a = figure(FS, { robe: KP.cobalt, robe2: KP.white, robePat: PAT.STRIPE_V, robePatScale: 6, hat: 'straw', hairStyle: 'topknot', arms: 'hold', face: 'smile', skin: KP.skinTan });
+    FS.cyl(0.03, 0.03, 2.6, { color: KP.woodLight, seg: 6 }, [a.hands.R[0], a.hands.R[1] - 0.25, a.hands.R[2]], [0.3, 0, 0.25]);
+    ferryman = FS.build(M(), { name: 'ferryman' });
+    ferryman.scale.setScalar(0.78);
+    ferryman.position.set(0.82, 0.62, 0.1);
+    ferryman.rotation.y = 0.9;
+    g.add(ferryman);
     const iceBlock = new THREE.Mesh(
-      new THREE.BoxGeometry(2.85, 1.9, 1.85),
+      new THREE.BoxGeometry(2.85, 1.7, 1.85),
       new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.1, emissive: 0x4b94d4, emissiveIntensity: 0.4, transparent: true, opacity: 0.62 })
     );
-    iceBlock.position.set(0, 1.05, 0);
+    iceBlock.position.set(0, 0.95, 0);
     g.add(iceBlock);
     g.userData.iceBlock = iceBlock;
-    attachVesselIndicators(g, 'move-lr', 0.9, 3.6);
-    g.position.set(-1.2, 1.05, 0);
+    attachVesselIndicators(g, 'charge-up', 0.9, 2.9);
+    const bx = -7.6;
+    const by = RIVER_Y - 0.12;
+    g.position.set(bx, by, 0);
     root.add(g);
-    vessels.push({ id: 'bianhe-boat', leafId, kind: 'sailBoat', name: '破冰风帆舫', floor: 1, lx: -1.2, ly: 1.05, minX: -9.8, maxX: 9.8, minY: 1.05, maxY: 1.05, width: 2.4, height: 0.92, frozen: true, thawProgress: 0, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
-  }
-
-  // 虹桥水转翻车
-  {
-    const g = new THREE.Group();
-    const wheelGroup = new THREE.Group();
-    const WS = new Sculptor();
-    WS.torus(1.5, 0.12, { color: KP.woodLight, tseg: 32, rseg: 8 }, [0, 0, 0.28]);
-    WS.torus(1.5, 0.12, { color: KP.woodLight, tseg: 32, rseg: 8 }, [0, 0, -0.28]);
-    WS.puck(0.3, 0.7, { color: KP.coral, seg: 14 }, [0, 0, 0], [Math.PI / 2, 0, 0]);
-    for (let i = 0; i < 8; i++) {
-      const ang = (i / 8) * Math.PI * 2;
-      WS.box(1.5, 0.1, 0.1, { r: 0.03, color: KP.woodDark }, [Math.cos(ang) * 0.75, Math.sin(ang) * 0.75, 0.28], [0, 0, ang]);
-      WS.box(1.5, 0.1, 0.1, { r: 0.03, color: KP.woodDark }, [Math.cos(ang) * 0.75, Math.sin(ang) * 0.75, -0.28], [0, 0, ang]);
-      WS.box(0.12, 0.5, 0.7, { r: 0.04, color: i % 2 ? KP.cobalt : KP.butter }, [Math.cos(ang) * 1.62, Math.sin(ang) * 1.62, 0], [0, 0, ang]);
-    }
-    wheelGroup.add(WS.build(M(), { name: 'water-wheel' }));
-    const cradleS = new Sculptor();
-    cradleS.box(1.7, 0.16, 1.1, { r: 0.05, color: KP.gold, metal: 0.4 }, [0, 1.56, 0]);
-    for (const sx of [-1, 1]) cradleS.box(0.12, 1.7, 0.12, { r: 0.04, color: KP.woodDark }, [sx * 0.7, 0.8, -0.5], [0, 0, sx * 0.25]);
-    g.add(wheelGroup, cradleS.build(M(), { name: 'wheel-cradle' }));
-    g.userData.wheelGroup = wheelGroup;
-    attachVesselIndicators(g, 'charge-up', 0.5, 2.4);
-    g.position.set(3.2, 5.4, 0);
-    root.add(g);
-    vessels.push({ id: 'bianhe-wheel', leafId, kind: 'waterWheel', name: '虹桥水转翻车', floor: 2, lx: 3.2, ly: 5.4, minX: 3.2, maxX: 3.2, minY: 5.4, maxY: 5.4, width: 1.75, height: 1.65, aimAngle: 0.2, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
+    boatReflection = new THREE.Mesh(hullMesh.geometry, reflectionMat);
+    boatReflection.position.set(bx, by, 0);
+    reflection.add(boatReflection);
+    vessels.push({ id: 'bianhe-boat', leafId, kind: 'sailBoat', name: '汴河篷船', floor: 1, lx: bx, ly: by, minX: BIANHE.BOAT_MIN_X, maxX: BIANHE.BOAT_MAX_X, minY: by, maxY: by, width: 2.4, height: 1.22, frozen: true, thawProgress: 0, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
   }
 
   return {
     id: leafId,
-    title: '汴河冰渡',
-    shortTitle: '冰渡',
+    title: '汴河虹橋',
+    shortTitle: '虹橋',
     root,
     vessels,
     revived: false,
-    bridgeUnlocked: false,
+    riverThawed: false,
+    moonFull: 0,
     warmth: 0,
-    goalLocal: { lx: 7.6, ly: 10.25, radius: 2.25 },
+    goalLocal: { lx: 0, ly: RIVER_Y, radius: R_IN - 0.25 },
     goalBeacon,
-    iceDomeMesh,
-    bridgeTetherMat,
     iceSheetMesh,
-    riverMat,
+    iceMat,
+    waterGroup,
+    waterMat,
+    waterTopMat,
+    reflection,
+    reflectionMat,
+    boatReflection,
+    moonRing,
+    moonRingMat,
+    moonDisc,
+    moonDiscMat,
+    watchers,
     bridgeLanternMat,
     skyMat,
     warmLight,
@@ -713,28 +827,36 @@ function buildDengshiLeaf() {
   // 鳌山龙头主灯
   const dragonMat = createKitMaterial({ emissive: 0xff9829, emissiveIntensity: 0.25, name: 'dragon-head' });
   dragonMat.color.setHex(0x70537a);
+  // 与点睛后飞出的真龙共用同一份龙头造型（鹿角、火焰眉、如意鼻、张口獠牙、火焰鬃），点睛前后无缝衔接
   const DR = new Sculptor();
-  DR.sphere(1.0, { color: KP.white, color2: KP.butter, pat: PAT.DOTS_SMALL, patScale: 6, aspect: 1.6, glow: 0.4, ws: 22, hs: 16 }, [0, 0, 0], null, [1.15, 0.95, 1]);
-  DR.sphere(0.6, { color: KP.white, glow: 0.4, ws: 16, hs: 12 }, [0.95, -0.2, 0], null, [1.4, 0.75, 0.9]);
-  for (const sz of [-1, 1]) {
-    DR.sphere(0.22, { color: KP.white, ws: 12, hs: 10 }, [0.55, 0.45, sz * 0.5]);
-    DR.sphere(0.12, { color: KP.ink, ws: 10, hs: 8 }, [0.68, 0.48, sz * 0.62]);
-    DR.tube([[0.1, 0.8, sz * 0.4], [-0.2, 1.4, sz * 0.5], [-0.7, 1.7, sz * 0.4]], 0.08, { color: KP.gold, metal: 0.5, rseg: 6 });
-    DR.tube([[1.6, -0.2, sz * 0.25], [2.0, 0.0, sz * 0.5], [2.1, 0.4, sz * 0.7]], 0.04, { color: KP.coral, rseg: 4, sway: 0.5 });
-  }
-  for (let k = 0; k < 7; k++) {
-    DR.cone(0.18, 0.6, { color: k % 2 ? KP.coral : KP.cobalt, seg: 8, glow: 0.3, sway: 0.3 }, [-0.7 - k * 0.12, 0.6 - k * 0.2, (k % 3 - 1) * 0.4], [0, 0, 1.2 + k * 0.15]);
-  }
-  DR.sphere(0.12, { color: KP.coral, ws: 8, hs: 6 }, [1.65, -0.15, 0]);
+  sculptDragonHead(DR);
   const dragonHead = DR.build(dragonMat, { name: 'dragon-head' });
+  const DRAGON_SCALE = LEAF_HEAD_SCALE;
   dragonHead.position.set(4.2, 17.6, -0.2);
+  dragonHead.scale.setScalar(DRAGON_SCALE);
   root.add(dragonHead);
+  // 未点睛：只有眼白没有瞳仁；点睛后才长出墨瞳
+  const pupilMat = new THREE.MeshStandardMaterial({ color: 0x141a3c, roughness: 0.25 });
+  const dragonPupils = [];
+  for (const sz of [-1, 1]) {
+    const p = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), pupilMat);
+    p.position.set(DRAGON_EYE_LOCAL.x, DRAGON_EYE_LOCAL.y, sz * DRAGON_EYE_LOCAL.z).add(new THREE.Vector3(DRAGON_EYE_OUT.x, DRAGON_EYE_OUT.y, sz * DRAGON_EYE_OUT.z).multiplyScalar(0.26));
+    p.visible = false;
+    dragonHead.add(p);
+    dragonPupils.push(p);
+  }
+  // 龙睛（前眼）在屏风局部坐标里的位置
+  const dragonEyeLocal = { lx: 4.2 + DRAGON_EYE_LOCAL.x * DRAGON_SCALE, ly: 17.6 + DRAGON_EYE_LOCAL.y * DRAGON_SCALE, lz: -0.2 + (DRAGON_EYE_LOCAL.z + 0.3) * DRAGON_SCALE };
+  const eyeSocketMat = new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const eyeSocketRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 8, 32), eyeSocketMat);
+  eyeSocketRing.position.set(dragonEyeLocal.lx, dragonEyeLocal.ly, dragonEyeLocal.lz + 0.25);
+  root.add(eyeSocketRing);
 
   const dragonSealMesh = new THREE.Mesh(
-    new THREE.TorusKnotGeometry(1.45, 0.07, 64, 8, 2, 3),
-    new THREE.MeshBasicMaterial({ color: 0xa48ee0, transparent: true, opacity: 0.55, depthWrite: false })
+    new THREE.TorusKnotGeometry(2.9, 0.09, 96, 8, 2, 3),
+    new THREE.MeshBasicMaterial({ color: 0xa48ee0, transparent: true, opacity: 0.5, depthWrite: false })
   );
-  dragonSealMesh.position.set(4.2, 17.6, 0.1);
+  dragonSealMesh.position.set(4.6, 18.0, 0.4);
   root.add(dragonSealMesh);
 
   const chainPts = lanternCoords.map(([x, y]) => new THREE.Vector3(x, y + 0.75, -0.42));
@@ -750,13 +872,14 @@ function buildDengshiLeaf() {
     const ang = -Math.PI * 0.85 + (i / 7) * Math.PI * 1.25;
     const pipMat = new THREE.MeshStandardMaterial({ color: 0x4b4363, emissive: 0xffa630, emissiveIntensity: 0.1, roughness: 0.4 });
     const pip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 10), pipMat);
-    pip.position.set(4.2 + Math.cos(ang) * 1.95, 17.6 + Math.sin(ang) * 1.95, 0.45);
+    pip.position.set(4.6 + Math.cos(ang) * 3.4, 18.0 + Math.sin(ang) * 3.2, 0.7);
     root.add(pip);
     dragonPips.push({ mesh: pip, mat: pipMat });
   }
 
   const goalBeacon = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.07, 10, 32), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.72 }));
-  goalBeacon.position.set(4.2, 17.6, 0.45);
+  goalBeacon.position.set(dragonEyeLocal.lx, dragonEyeLocal.ly, dragonEyeLocal.lz + 0.3);
+  goalBeacon.scale.setScalar(0.55);
   root.add(goalBeacon);
 
   const warmLight = new THREE.PointLight(0xff9b36, 0.65, 36);
@@ -799,8 +922,24 @@ function buildDengshiLeaf() {
     attachVesselIndicators(g, 'move-4', 0.45, 1.9);
     g.position.set(0, 7.2, 0);
     root.add(g);
-    vessels.push({ id: 'dengshi-kite', leafId, kind: 'kiteGlider', name: '暖风燕尾鸢', floor: 2, lx: 0, ly: 7.2, minX: -10.5, maxX: 10.5, minY: 0.65, maxY: 19.4, width: 1.9, height: 0.8, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
+    vessels.push({ id: 'dengshi-kite', leafId, kind: 'kiteGlider', name: '暖风燕尾鸢', floor: 2, lx: 0, ly: 7.2, minX: -10.5, maxX: 10.5, minY: 0.65, maxY: 14.2, width: 1.9, height: 0.8, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
   }
+  // 风筝有线：线攥在灯摊旁小童手里，所以燕尾鸢飞不过线长（够不着龙睛）
+  const kiteAnchor = new THREE.Vector3(-9.05, 1.45, 0.55);
+  {
+    const KS = new Sculptor();
+    folkFigure(KS, 2, { arms: 'cheer', height: 0.82 });
+    const kid = KS.build(M(), { name: 'kite-child' });
+    kid.position.set(-9.35, 0, 0.5);
+    kid.rotation.y = 0.5;
+    root.add(kid);
+  }
+  const kiteString = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.018, 0.018, 1, 4, 1, true).translate(0, 0.5, 0),
+    new THREE.MeshBasicMaterial({ color: 0xf6ead0 })
+  );
+  kiteString.userData.inkFx = true;
+  root.add(kiteString);
 
   return {
     id: leafId,
@@ -810,9 +949,16 @@ function buildDengshiLeaf() {
     vessels,
     revived: false,
     warmth: 0,
-    goalLocal: { lx: 4.2, ly: 17.6, radius: 2.3 },
+    goalLocal: { lx: dragonEyeLocal.lx, ly: dragonEyeLocal.ly, radius: 1.15 },
     goalBeacon,
     dragonSealMesh,
+    dragonPupils,
+    dragonEyeLocal,
+    eyeSocketRing,
+    eyeSocketMat,
+    eyeDotted: false,
+    kiteAnchor,
+    kiteString,
     dragonPips,
     fishLanterns,
     litCount: 0,

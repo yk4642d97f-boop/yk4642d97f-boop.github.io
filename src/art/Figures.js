@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { KP, PAT, Sculptor, kitMaterial } from './ClayKit.js';
+import { KP, PAT, Sculptor, kitMaterial, kitInstancedMaterial } from './ClayKit.js';
 import { rng } from './Decor.js';
 
 /**
@@ -304,7 +304,7 @@ export function createCrowd(capacity, { variants = 8, poses = ['down', 'cheer', 
       S.pop();
     }
     const geo = S.build(kitMaterial()).geometry;
-    const im = new THREE.InstancedMesh(geo, kitMaterial(), per);
+    const im = new THREE.InstancedMesh(geo, kitInstancedMaterial(), per);
     im.count = 0;
     im.castShadow = true;
     im.receiveShadow = true;

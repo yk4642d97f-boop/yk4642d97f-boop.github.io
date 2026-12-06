@@ -224,6 +224,55 @@ export class SongAudio {
     } else if (kind === 'chargeFull') {
       this._pluck(1046.5, 0.18, 0.08, 'triangle');
       setTimeout(() => this._pluck(1568, 0.16, 0.05, 'sine'), 35);
+    } else if (kind === 'riverThaw') {
+      // 冰裂 → 水声
+      this._noiseBurst(0.3, 3000, 0.16, 0.9);
+      [1318.5, 1046.5, 880, 659.25].forEach((f, i) => setTimeout(() => this._pluck(f, 0.3, 0.07, 'sine'), 60 + i * 70));
+      setTimeout(() => this._whoosh(0.8, 300, 900, 0.06), 200);
+    } else if (kind === 'moonFull') {
+      // 月圆：宫商角徵羽一记长和弦
+      [392.0, 523.25, 659.25, 783.99].forEach((f, i) => setTimeout(() => this._pluck(f, 1.6, 0.07, 'sine'), i * 90));
+      setTimeout(() => this._pluck(1567.98, 1.2, 0.035, 'triangle'), 420);
+    } else if (kind === 'skip') {
+      this._pluck(1174.66, 0.08, 0.06, 'sine', 1567.98);
+      this._noiseBurst(0.05, 2600, 0.05, 2.0);
+    } else if (kind === 'splash') {
+      this._noiseBurst(0.32, 520, 0.16, 0.7);
+      this._pluck(130, 0.25, 0.1, 'sine', 70);
+    } else if (kind === 'moonPortal') {
+      this._whoosh(0.7, 380, 3200, 0.08);
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => setTimeout(() => this._pluck(f, 0.5, 0.07, 'sine'), i * 80));
+    } else if (kind === 'shadowLand') {
+      // 落在影子上：像落在一张绷紧的皮影亮子上
+      this._noiseBurst(0.09, 300, 0.09, 1.4);
+      this._pluck(196, 0.16, 0.06, 'triangle', 165);
+    } else if (kind === 'shadowFlick') {
+      this._whoosh(0.22, 2200, 600, 0.06);
+    } else if (kind === 'shadowCross') {
+      this._pluck(293.66, 0.32, 0.1, 'triangle');
+      setTimeout(() => this._pluck(440, 0.4, 0.08, 'sine'), 60);
+    } else if (kind === 'eyeDot') {
+      // 一点：笔锋落纸"嗒"的一声
+      this._noiseBurst(0.06, 4200, 0.18, 1.8);
+      this._pluck(1760, 0.18, 0.1, 'sine');
+    } else if (kind === 'dragonRoar') {
+      this._pluck(73.4, 2.2, 0.32, 'sine', 55);
+      this._noiseBurst(0.6, 240, 0.2, 0.6);
+      setTimeout(() => this._whoosh(1.2, 300, 2600, 0.1), 120);
+      [587.33, 783.99, 1174.66].forEach((f, i) => setTimeout(() => this._pluck(f, 0.7, 0.06, 'triangle'), 300 + i * 110));
+    } else if (kind === 'residentStep') {
+      this._pluck(880, 0.08, 0.07, 'triangle');
+      setTimeout(() => this._pluck(659.25, 0.1, 0.06, 'triangle'), 90);
+      setTimeout(() => this._noiseBurst(0.05, 700, 0.06, 1.6), 600);
+    } else if (kind === 'chongping') {
+      // 定格：一声琴、一阵纸响，然后安静
+      this._noiseBurst(0.5, 1800, 0.05, 0.5);
+      this._pluck(220, 3.2, 0.13, 'sine');
+      this._pluck(440, 2.4, 0.04, 'triangle');
+      setTimeout(() => this._pluck(329.63, 2.6, 0.07, 'sine'), 900);
+    } else if (kind === 'wake') {
+      this._pluck(880, 1.8, 0.06, 'sine');
+      this._pluck(1318.5, 1.4, 0.03, 'sine');
     }
   }
 

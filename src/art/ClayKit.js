@@ -387,6 +387,17 @@ export function kitMaterial() {
   return _sharedKitMat;
 }
 
+/**
+ * 实例化网格（看客人群）专用的同款材质。
+ * 同一个材质若同时挂在普通网格与 InstancedMesh 上，渲染器每画一个物体都要在两种着色器变体之间来回切换、
+ * 重算一次程序参数键——实测每帧白白多花 2~5ms。分开两份实例，各走各的变体。
+ */
+let _instancedKitMat = null;
+export function kitInstancedMaterial() {
+  if (!_instancedKitMat) _instancedKitMat = createKitMaterial({ name: 'kit-instanced' });
+  return _instancedKitMat;
+}
+
 // ---------------------------------------------------------------------------
 // 基础几何
 // ---------------------------------------------------------------------------
@@ -690,6 +701,16 @@ function mergeParts(parts) {
   for (const p of parts) {
     pos.set(p.pos.subarray(0, p.n * 3), vo * 3);
     nor.set(p.nor.subarray(0, p.n * 3), vo * 3);
+    // 退化三角（车削极点、零厚度挤出）会留下长度为 0 的法线：着色器里 normalize(0) = NaN，
+    // 单个 NaN 像素会被辉光的模糊链放大成整块黑屏（标题画面"黑白闪"的元凶）。在这里一次性修正。
+    for (let k = vo * 3, kEnd = (vo + p.n) * 3; k < kEnd; k += 3) {
+      const l2 = nor[k] * nor[k] + nor[k + 1] * nor[k + 1] + nor[k + 2] * nor[k + 2];
+      if (!(l2 > 1e-8)) {
+        nor[k] = 0;
+        nor[k + 1] = 1;
+        nor[k + 2] = 0;
+      }
+    }
     if (p.uv) uv.set(p.uv.subarray(0, p.n * 2), vo * 2);
     const c1 = linColor(p.o.color);
     const c2 = linColor(p.o.color2);

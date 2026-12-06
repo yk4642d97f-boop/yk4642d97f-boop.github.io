@@ -151,11 +151,14 @@ export const InkPrintShader = {
                   mix( hash12( i + vec2( 0.0, 1.0 ) ), hash12( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
     }
     float luma( vec3 c ) { return dot( c, vec3( 0.299, 0.587, 0.114 ) ); }
+    // 消毒：NaN / Inf 一律收进 [0, 64]（D3D 规定 max(NaN, x) 返回 x），坏像素不会把墨线和纸纹一起染黑
+    vec3 inkSafe( vec3 c ) { return min( max( c, vec3( 0.0 ) ), vec3( 64.0 ) ); }
+    vec3 sampleCol( vec2 uv ) { return inkSafe( texture2D( tDiffuse, uv ).rgb ); }
     float viewZ( vec2 uv ) {
       float d = texture2D( tDepth, uv ).x;
       return -perspectiveDepthToViewZ( d, cameraNear, cameraFar );
     }
-    vec3 viewN( vec2 uv ) { return unpackRGBToNormal( texture2D( tNormal, uv ).rgb ); }
+    vec3 viewN( vec2 uv ) { return unpackRGBToNormal( min( max( texture2D( tNormal, uv ).rgb, vec3( 0.0 ) ), vec3( 1.0 ) ) ); }
 
     void main() {
       vec2 texel = 1.0 / uResolution;
@@ -163,7 +166,7 @@ export const InkPrintShader = {
       float boil = floor( uTime * 6.0 );
       float farZ = cameraFar * 0.96;
 
-      vec3 base = texture2D( tDiffuse, vUv ).rgb;
+      vec3 base = sampleCol( vUv );
       float zCenter = viewZ( vUv );
       float onGeoC = step( zCenter, farZ );
 
@@ -190,10 +193,10 @@ export const InkPrintShader = {
       nd = max( nd, 1.0 - dot( nc, viewN( uv - vec2( 0.0, o.y ) ) ) );
       float crease = smoothstep( 0.2, 0.55, nd );
 
-      vec3 cl = texture2D( tDiffuse, uv - vec2( o.x, 0.0 ) ).rgb;
-      vec3 cr = texture2D( tDiffuse, uv + vec2( o.x, 0.0 ) ).rgb;
-      vec3 cu = texture2D( tDiffuse, uv + vec2( 0.0, o.y ) ).rgb;
-      vec3 cd = texture2D( tDiffuse, uv - vec2( 0.0, o.y ) ).rgb;
+      vec3 cl = sampleCol( uv - vec2( o.x, 0.0 ) );
+      vec3 cr = sampleCol( uv + vec2( o.x, 0.0 ) );
+      vec3 cu = sampleCol( uv + vec2( 0.0, o.y ) );
+      vec3 cd = sampleCol( uv - vec2( 0.0, o.y ) );
       float cEdge = length( cr - cl ) + length( cu - cd );
       float colorLine = smoothstep( 0.42, 0.8, cEdge );
 

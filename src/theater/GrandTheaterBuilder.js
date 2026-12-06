@@ -5,6 +5,7 @@ import * as D from '../art/Decor.js';
 import { createCrowd } from '../art/Figures.js';
 import { attachIndicators } from '../world/SongPropsBuilder.js';
 import { createSteamPuffTexture } from '../world/ProceduralTextures.js';
+import { SHADOW_LAMP, puppetZForShadowY, createPiyingCloudTexture } from './ShadowPlay.js';
 
 const M = () => kitMaterial();
 
@@ -15,7 +16,7 @@ function attachRigIndicators(group, glyphKind, ringY = 0, glyphY = 2.4, scale = 
 /** 背景天幕：一幅会"回暖"的墨线壁画 —— 冬夜靛蓝（空场）→ 晴日奶油（满堂） */
 function createMuralMaterial() {
   return new THREE.ShaderMaterial({
-    uniforms: { uWarmth: { value: 0.25 }, uTime: { value: 0 } },
+    uniforms: { uWarmth: { value: 0.25 }, uTime: { value: 0 }, uMoonPulse: { value: 0 } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -26,6 +27,7 @@ function createMuralMaterial() {
     fragmentShader: /* glsl */ `
       uniform float uWarmth;
       uniform float uTime;
+      uniform float uMoonPulse;
       varying vec2 vUv;
       const vec3 INK = vec3(0.13, 0.19, 0.37);
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -49,6 +51,9 @@ function createMuralMaterial() {
         vec3 discC = mix(vec3(0.95, 0.94, 0.85), vec3(1.0, 0.86, 0.42), w);
         col = mix(col, discC, 1.0 - smoothstep(0.075, 0.08, r));
         col = mix(col, INK, band(r - 0.08, 0.006));
+        // 千江有水千江月：画里的月一圆，天幕上这一轮也跟着亮一下
+        col += vec3(1.0, 0.86, 0.52) * uMoonPulse * exp(-pow((r - 0.085) * 26.0, 2.0)) * 0.95;
+        col += vec3(1.0, 0.93, 0.72) * uMoonPulse * (1.0 - smoothstep(0.0, 0.08, r)) * 0.32;
         // 长条平云
         for (int i = 0; i < 4; i++) {
           float fi = float(i);
@@ -387,7 +392,73 @@ export function buildGrandTheater(scene) {
     outerRigs.push({ id: 'rig-bellows', leafId: 'outer', isOuterRig: true, waveRequired: 2, kind: 'outerBellows', name: '后台木风箱', floor: 2, wx: -51.5, wy: 7.6, wz: 1.8, minX: -51.5, maxX: -51.5, minY: 7.6, maxY: 7.6, width: 4.2, height: 4.2, galeTimer: 0, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
   }
 
+  // F) 瓦舍影戏灯：灯在画外，祥云皮影挂在灯下竹轨上 —— 推近戏屏影子小而高而锐，拉近灯焰影子大而低而虚
+  {
+    const g = new THREE.Group();
+    g.visible = false;
+    const V = new Sculptor();
+    V.cyl(0.05, 0.05, 7.6, { color: 0xb08a5a, seg: 6 }, [0, 4.6, 0]);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + Math.PI / 6;
+      V.cyl(0.05, 0.05, 1.5, { color: KP.coral, seg: 6 }, [Math.cos(a) * 0.88, 0, Math.sin(a) * 0.88]);
+    }
+    V.cyl(0.98, 0.98, 0.14, { color: KP.coralDeep, seg: 6 }, [0, 0.78, 0]);
+    V.cyl(0.98, 0.98, 0.14, { color: KP.coralDeep, seg: 6 }, [0, -0.78, 0]);
+    V.cone(1.06, 0.55, { color: KP.coral, color2: KP.gold, pat: PAT.STRIPE_U, patScale: 3, seg: 6 }, [0, 1.12, 0]);
+    V.sphere(0.12, { color: KP.gold, metal: 0.5, ws: 10, hs: 8 }, [0, 1.45, 0]);
+    V.lathe([[0, 0], [0.32, 0], [0.38, 0.08], [0.3, 0.16], [0, 0.15]], { color: KP.brass, metal: 0.55, rough: 0.3, seg: 14 }, [0, -0.7, 0]);
+    V.sphere(0.15, { color: 0xffd36b, glow: 2.2, ws: 10, hs: 8 }, [0, -0.36, 0], null, [0.8, 1.45, 0.8]);
+    V.cyl(0.07, 0.07, 10.6, { color: 0xe3c688, color2: KP.woodDark, pat: PAT.BANDS_V, patScale: 7, seg: 8 }, [0, -0.95, -5.1], [Math.PI / 2, 0, 0]);
+    V.sphere(0.12, { color: KP.coral, ws: 8, hs: 6 }, [0, -0.95, -10.4]);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + Math.PI / 6;
+      V.cone(0.05, 0.22, { color: k % 2 ? KP.cobalt : KP.butter, seg: 6, sway: 0.4 }, [Math.cos(a) * 0.98, -1.0, Math.sin(a) * 0.98], [Math.PI, 0, 0]);
+    }
+    g.add(V.build(M(), { name: 'rig-shadowlamp' }));
+    const silk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.86, 0.86, 1.42, 6, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffa040, emissiveIntensity: 0.95, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+    );
+    g.add(silk);
+    const lampLight = new THREE.PointLight(0xffb45a, 2.6, 15, 1.6);
+    lampLight.position.set(0, -0.4, 0);
+    g.add(lampLight);
+    const puppetGroup = new THREE.Group();
+    const PS = new Sculptor();
+    PS.box(0.34, 0.3, 0.34, { r: 0.07, color: KP.woodDark }, [0, -0.95, 0]);
+    const rodLen = SHADOW_LAMP.hang - 0.95 - SHADOW_LAMP.puppetH / 2;
+    PS.cyl(0.025, 0.025, rodLen, { color: KP.woodLight, seg: 6 }, [0, -0.95 - rodLen / 2, 0]);
+    puppetGroup.add(PS.build(M(), { name: 'puppet-rod' }));
+    const puppet = new THREE.Mesh(
+      new THREE.PlaneGeometry(SHADOW_LAMP.puppetW, SHADOW_LAMP.puppetH),
+      new THREE.MeshBasicMaterial({ map: createPiyingCloudTexture(), transparent: true, alphaTest: 0.35, side: THREE.DoubleSide })
+    );
+    puppet.position.set(0, -SHADOW_LAMP.hang, 0);
+    puppet.userData.inkFx = true;
+    puppetGroup.add(puppet);
+    g.add(puppetGroup);
+    const beamGeo = new THREE.ConeGeometry(1, 1, 28, 1, true);
+    beamGeo.translate(0, -0.5, 0);
+    const beam = new THREE.Mesh(
+      beamGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+    );
+    beam.frustumCulled = false;
+    g.add(beam);
+    attachRigIndicators(g, 'move-4', -1.7, 2.7, 1.5);
+    g.userData.puppetGroup = puppetGroup;
+    g.userData.puppet = puppet;
+    g.userData.beam = beam;
+    g.userData.lampLight = lampLight;
+    g.userData.silk = silk;
+    const startShadowY = 8.0;
+    g.position.set(12.0, SHADOW_LAMP.lampY, SHADOW_LAMP.lampZ);
+    root.add(g);
+    outerRigs.push({ id: 'rig-shadowlamp', leafId: 'outer', isOuterRig: true, waveRequired: 2, kind: 'outerShadowLamp', name: '瓦舍影戏灯', floor: 3, wx: 12.0, wy: SHADOW_LAMP.lampY, wz: SHADOW_LAMP.lampZ, minX: -44, maxX: 44, minY: SHADOW_LAMP.lampY, maxY: SHADOW_LAMP.lampY, width: 3.0, height: 2.4, shadowY: startShadowY, baseShadowY: startShadowY, puppetZ: puppetZForShadowY(startShadowY), flickTimer: 0, vx: 0, vy: 0, tilt: 0, actionPulse: 0, mesh: g });
+  }
+
   scene.add(root);
+  let gaze = { x: 0, z: 0, w: 0 };
 
   return {
     root,
@@ -399,9 +470,18 @@ export function buildGrandTheater(scene) {
     theaterFillLight,
     maxAudience: MAX_AUDIENCE,
     muralMat,
+    // 天幕上那一轮月的世界坐标（壁画 uv (0.78,0.78) 处）
+    moonWorld: new THREE.Vector3((0.78 - 0.5) * 165, 18 + (0.78 - 0.5) * 58, -12.5),
+    setMoonPulse(v) {
+      muralMat.uniforms.uMoonPulse.value = THREE.MathUtils.clamp(v, 0, 1.5);
+    },
     setWarmth(t, elapsed = 0) {
       muralMat.uniforms.uWarmth.value = THREE.MathUtils.clamp(t, 0, 1);
       muralMat.uniforms.uTime.value = elapsed;
+    },
+    /** 看客的眼：满堂看客一齐扭头看向"戏在哪儿"（无字导演给的目标点） */
+    setGaze(g) {
+      if (g) gaze = g;
     },
     setAudienceCount(count, elapsed, cheerBoost = 0) {
       const clamped = Math.max(0, Math.min(MAX_AUDIENCE, Math.round(count)));
@@ -411,7 +491,10 @@ export function buildGrandTheater(scene) {
         const sc = 1.3 + (i % 5) * 0.05;
         const hop = Math.abs(Math.sin(elapsed * (3.8 + cheerBoost * 4.5) + bp.phase)) * (0.08 + cheerBoost * 0.5);
         const sway = Math.sin(elapsed * 1.4 + bp.phase) * (0.06 + cheerBoost * 0.08);
-        crowd.place(i, bp.x, bp.y + hop, bp.z, sway, sc, Math.sin(elapsed * 2.2 + bp.phase) * 0.04 * (1 + cheerBoost));
+        // 扭头有先后：离得近的先转过去，远的慢半拍（看起来像一阵风吹过人群）
+        const lag = 0.6 + 0.4 * Math.sin(bp.phase * 3.1);
+        const look = gaze.w * lag * THREE.MathUtils.clamp((gaze.x - bp.x) / 26, -0.7, 0.7);
+        crowd.place(i, bp.x, bp.y + hop, bp.z, sway + look, sc, Math.sin(elapsed * 2.2 + bp.phase) * 0.04 * (1 + cheerBoost));
       }
     },
     setVipLanternWarmth(t) {

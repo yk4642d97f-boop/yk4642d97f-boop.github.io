@@ -1,5 +1,12 @@
 /**
  * 三层樊楼可寄身宋代器物与掌柜巡逻配置（数据驱动）
+ *
+ * 二楼：
+ *   右 · 铜汤瓶（温炉）—— 给菜回温，一口蒸汽把菜往左送；
+ *   中 · 醒木大鼓     —— 鼓声一震，震懵巡楼的掌柜，三楼天井的闸板也应声而开；
+ *   中 · 顶竿艺人     —— 竿头接菜，顶到天井正下方，一抛上三楼；
+ *   左 · 传菜吊篮     —— 贴着左墙一路摇上三楼（老路，稳但要躲过掌柜）；
+ *   巡楼掌柜在鼓与顶竿艺人之间来回走，被他瞧见私菜就退回本层。
  */
 export const VESSEL_CONFIGS = [
   {
@@ -63,7 +70,7 @@ export const VESSEL_CONFIGS = [
   {
     id: 'kettle-2',
     kind: 'kettle',
-    name: '二楼铜汤瓶',
+    name: '二楼温炉汤瓶',
     floor: 2,
     x: 9.4,
     y: 7.2,
@@ -74,20 +81,6 @@ export const VESSEL_CONFIGS = [
     width: 1.15,
     height: 1.36,
     heatBonus: 24,
-  },
-  {
-    id: 'cuju-2',
-    kind: 'cuju',
-    name: '十二片蹴鞠',
-    floor: 2,
-    x: 3.8,
-    y: 7.2,
-    minX: 1.5,
-    maxX: 5.0,
-    minY: 7.2,
-    maxY: 7.2,
-    width: 1.2,
-    height: 1.16,
   },
   {
     id: 'drum-2',
@@ -106,7 +99,7 @@ export const VESSEL_CONFIGS = [
   {
     id: 'acrobat-2',
     kind: 'acrobat',
-    name: '瓦舍顶碗艺人',
+    name: '瓦舍顶竿艺人',
     floor: 2,
     x: -2.4,
     y: 7.2,

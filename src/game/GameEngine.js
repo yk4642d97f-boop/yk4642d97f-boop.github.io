@@ -26,9 +26,21 @@ function inkDotTexture() {
   _inkDotTex.colorSpace = THREE.SRGBColorSpace;
   return _inkDotTex;
 }
-import { buildThreeScreenWorlds, buildScenicSlides } from '../theater/ScreenWorldsBuilder.js';
+import { buildThreeScreenWorlds, buildScenicSlides, BIANHE, bianheDeckY } from '../theater/ScreenWorldsBuilder.js';
 import { buildGrandTheater } from '../theater/GrandTheaterBuilder.js';
-import { FoldingScreenSystem } from '../theater/FoldingScreenSystem.js';
+import { FoldingScreenSystem, SLIDE_LIFT_BIANHE } from '../theater/FoldingScreenSystem.js';
+import { SHADOW_LAMP, puppetZForShadowY } from '../theater/ShadowPlay.js';
+import { PuppetTheater, PUPPETS } from '../theater/PuppetTheater.js';
+import { JiguanWheel, WHEEL } from '../theater/JiguanWheel.js';
+import { Aqueduct, GatheringGong } from '../theater/StageProps.js';
+import { StageDirector } from '../theater/StageDirector.js';
+import { TableStage } from '../theater/TableStage.js';
+import { DragonFlight } from '../theater/DragonFlight.js';
+import { PaintedResidents } from '../theater/PaintedResidents.js';
+import { StudyFinale } from '../theater/StudyFinale.js';
+import { PortalPaintings } from '../theater/PortalPaintings.js';
+import { MoonWindow, MOON_ARRIVAL } from '../theater/MoonWindow.js';
+import { SeasonPlaques } from '../theater/SeasonPlaques.js';
 
 const LAUNCHABLE_KINDS = new Set([
   'steamer', 'waiter', 'kettle', 'cuju', 'acrobat', 'official', 'lantern',
@@ -43,7 +55,15 @@ const LAUNCHABLE_KINDS = new Set([
  * - 序幕 Act 0 (state: 'playing')：完整保留三层大宋樊楼送蟹酿橙引子
  * - 揭幕转场 (state: 'reveal')：送达老秀才后镜头大幅拉远，露出百年落雪空剧场与四折黑漆鎏金立体围屏
  * - 剧场双浪 (state: 'theater_wave1' -> 'theater_wave2')：零新增按键的“一体两态”操作，打通屏内器物 + 屏外巨物 + 折屏换序 + 拉洋片抽插 + 破框连击
- * - 终局奇观 (state: 'finale' -> 'ending')：四屏展平破框合卷，万盏孔明灯融尽积雪，88位看客满堂喝彩
+ * - 终局奇观 (state: 'finale' -> 'chongping' -> 'ending')：四屏展平破框合卷，万盏孔明灯融尽积雪，88位看客满堂喝彩，
+ *   随后整座戏台定格成画，镜头一退——它只是老秀才书房屏风上的画（重屏 · 黄粱）
+ *
+ * 画里画外（两个世界的互相借用）：
+ * - 镜：汴河冰化，倒影补全半座虹桥成一轮满月；月心被石拱封住，只能从倒影里潜进去（月引潮汐）
+ * - 月：千江有水千江月——过了桥月，天幕上那一轮月也亮了，入水中月，出天上月
+ * - 影：画外的影戏灯把皮影祥云投进画里，影即是墨、可以落脚，且影不受框
+ * - 睛：龙灯有了气韵（灯火）还差一点睛；热菜轻轻落进空眼眶，龙便破壁飞出画外
+ * - 人：每救活一折，画中人就迈出画框，坐到台口看戏（真真）
  */
 export class GameEngine {
   constructor(scene, fanlouRefs, callbacks) {
@@ -148,9 +168,91 @@ export class GameEngine {
       },
       ...otherLeaves,
     };
-    this.slides = buildScenicSlides();
+    // 拉洋片景片已拆：画与画之间只剩"影"和"水"两条正经的路
+    this.slides = [];
     this.screenSystem = new FoldingScreenSystem(scene, this.leavesMap, this.slides);
     this.grandTheater = buildGrandTheater(scene);
+    // 画中画：每扇戏屏墙上的团扇是一扇通往"右边那一折"的活窗
+    this.portals = new PortalPaintings(this.screenSystem);
+    // 月洞里的那幅画（第四扇屏风收在里面）与春暖 / 冬寒两块匾
+    this.moonWindow = new MoonWindow(this);
+    this.plaques = new SeasonPlaques(this);
+    this.hoveredGrab = null;
+    this.dishAbsorbing = false;
+    this.springThawT = 0;
+    this.fanlouWinter = 0;
+    this._mw1 = new THREE.Vector3();
+    this._mw2 = new THREE.Vector3();
+    this.portalDive = null;
+    this.portalCooldown = 0;
+    this.pendingPortalHint = 0;
+    this.portalHintShown = false;
+    this.inkLineStrength = 1;
+    this._lookHold = null;
+
+    // 画里画外：影戏、点睛飞龙、画中人出画、重屏书房
+    // 影戏台：一盏灯、几件影人（每救活一折，就从那折里剪下一件）
+    const lampRig = this.grandTheater.outerRigs.find((r) => r.id === 'rig-shadowlamp');
+    lampRig.waveRequired = 1;
+    this.shadowPlay = new PuppetTheater(this.screenSystem, lampRig);
+    this.shadowPlay.attachFlyTo(scene);
+    if (lampRig.mesh.userData.puppetGroup) lampRig.mesh.userData.puppetGroup.visible = false;
+    this.stage = {};
+    this.malletPrev = { x: 0, y: 0, leafId: null };
+    this.malletCooldown = 0;
+    // 画与画之间的机关：机关坊的枢轮、两折之间的渡槽、灯市的开市锣；以及不出字的"导演"
+    this.jiguanWheel = new JiguanWheel(this.leavesMap['leaf-jiguan']);
+    this.aqueduct = new Aqueduct(this.grandTheater.root);
+    this.gong = new GatheringGong(this.leavesMap['leaf-dengshi'], -9.8, 17.6);
+    this.stageDirector = new StageDirector(this, this.grandTheater.root);
+    this.steamBias = new THREE.Vector2();
+    this.archMatchT = 0;
+    const dengshiLeaf = this.leavesMap['leaf-dengshi'];
+    dengshiLeaf.goalBeacon.userData.baseScale = 0.55;
+    this.dragonFlight = new DragonFlight(this.grandTheater.root);
+    this.residents = new PaintedResidents(this.grandTheater.root);
+    this.studyFinale = new StudyFinale(scene);
+    // 案上戏：重屏之后，秀才书案上的那一场
+    this.studyFinale.table = new TableStage(this.studyFinale, (k, p) => {
+      this.cb.onAudio?.(k, p);
+      if (k === 'deskBegin') this._emitCommentary('deskIntro', '');
+      else if (k === 'shadowLock' && p?.n === 1) this._emitCommentary('deskMatch', '');
+      else if (k === 'inkReady') this._emitCommentary('deskLuogu', '');
+      else if (k === 'inkTip') this._emitCommentary('inkSpill', '');
+    });
+    this.fanlouMoonGlow = new THREE.Mesh(
+      new THREE.TorusGeometry(1.42, 0.09, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    this.fanlouMoonGlow.position.set(2.2, 18.0, -1.0);
+    fanlouRefs.root.add(this.fanlouMoonGlow);
+    // 樊楼三楼粉墙上一朵彩绘祥云（序幕里就挂在那儿；揭幕后它会被"剪"下来，变成第一件影人）
+    this.cloudPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(PUPPETS.cloud.w * 1.15, PUPPETS.cloud.h * 1.15),
+      new THREE.MeshBasicMaterial({ map: PUPPETS.cloud.tex(), transparent: true, alphaTest: 0.05, opacity: 0.95, depthWrite: false })
+    );
+    this.cloudPanel.position.set(-4.4, 19.85, -1.9);
+    this.cloudPanel.userData.inkKeep = true;
+    fanlouRefs.root.add(this.cloudPanel);
+    this._v6 = new THREE.Vector3();
+    this._beamDown = new THREE.Vector3(0, -1, 0);
+    this._prevDishX = 0;
+    this._prevDishY = 0;
+    this._lastRideSerial = -1;
+    this.snowStopped = false;
+    this.moonPulse = 0;
+    this.moonPortalCooldown = 0;
+    this.wantFrameCapture = false;
+    this.endedInStudy = false;
+    this.wakeAnnounced = false;
+    this.dragonTimer = 0;
+    this.pendingDragonRoar = 0;
+    this.pendingMoonChime = 0;
+    this.pendingResidentLine = 0;
+    this.shadowHintShown = false;
+    this.shadowRideAnnounced = false;
+    this.skipHintShown = false;
+    this.eyeHintTimer = 0;
 
     // 蟹酿橙物理态（在屏内时 x,y 为所属屏风的局部坐标 lx,ly；在 'outer' 时为世界坐标）
     this.dishMesh = createDishMesh();
@@ -169,6 +271,8 @@ export class GameEngine {
       resetFreeze: 0,
       launchGrace: 0,
       stuckTimer: 0,
+      onShadow: false,
+      underwater: false,
     };
 
     // 灶火小灵
@@ -642,10 +746,22 @@ export class GameEngine {
       this.managers.push({ ...mCfg, baseX: mCfg.x, mesh });
     }
 
-    // 2) 其余三折屏风器物
+    // 2) 其余三折屏风器物（机关坊左边那只铜轮让位给枢轮；编钟架挪到枢轮翻壶的落点下）
     for (const leafId of ['leaf-bianhe', 'leaf-jiguan', 'leaf-dengshi']) {
       const leaf = this.leavesMap[leafId];
       for (const v of leaf.vessels) {
+        if (v.id === 'jiguan-gear-1') {
+          v.mesh.visible = false;
+          v.mesh.parent?.remove(v.mesh);
+          continue;
+        }
+        if (v.id === 'jiguan-chimes') {
+          v.lx = -2.5;
+          v.ly = 6.4;
+          v.minX = v.maxX = v.lx;
+          v.minY = v.maxY = v.ly;
+          v.mesh.position.set(v.lx, v.ly, 0);
+        }
         v.baseX = v.lx;
         v.baseY = v.ly;
         v.prevX = v.lx;
@@ -655,8 +771,13 @@ export class GameEngine {
       }
     }
 
-    // 3) 剧场屏外 5 座巨物机关
+    // 3) 剧场屏外机关：只留影戏灯（红幕挡雪 / 聚光 / 高空吊钩 / 醒木巨鼓 / 大风箱都拆了）
     for (const rig of this.grandTheater.outerRigs) {
+      if (rig.id !== 'rig-shadowlamp') {
+        rig.mesh.visible = false;
+        rig.mesh.parent?.remove(rig.mesh);
+        continue;
+      }
       rig.baseX = rig.wx;
       rig.baseY = rig.wy;
       rig.prevX = rig.wx;
@@ -687,6 +808,8 @@ export class GameEngine {
     this.hatch23Open = 0;
     this.hatch12Pulse = 0;
     this.hatch23Pulse = 0;
+    this.hatch23Latched = false;
+    this._hatch23LatchT = 0;
     this.usedKinds.clear();
     this.aimSteer = 0;
     this.aimSteerTarget = 0;
@@ -758,6 +881,78 @@ export class GameEngine {
     kl.shadow.camera.updateProjectionMatrix();
 
     this.screenSystem.reset(0);
+    this.snowStopped = false;
+    this.moonPulse = 0;
+    this.moonPortalCooldown = 0;
+    this.wantFrameCapture = false;
+    this.endedInStudy = false;
+    this.wakeAnnounced = false;
+    this.dragonTimer = 0;
+    this.pendingDragonRoar = 0;
+    this.pendingMoonChime = 0;
+    this.pendingResidentLine = 0;
+    this.shadowHintShown = false;
+    this.shadowRideAnnounced = false;
+    this.skipHintShown = false;
+    this.eyeHintTimer = 0;
+    this._lastRideSerial = -1;
+    this.grandTheater.setMoonPulse?.(0);
+    this.shadowPlay?.reset();
+    this.stage = this._freshStage();
+    this.revealCutTimer = 0;
+    this.pendingFinale = 0;
+    this.wheelSteps = 0;
+    this.pendingChime2 = 0;
+    this.frameBlockShown = false;
+    this.archMatchT = 0;
+    this.jiguanWheel?.reset();
+    this.gong?.reset();
+    this.stageDirector?.reset();
+    // 开市锣：只有木人影子的槌敲得到（灯市冻着也敲得到——影子从画外来）
+    this.shadowPlay?.addStrikeTarget({ id: 'gong', leafId: 'leaf-dengshi', x: this.gong.center.x, y: this.gong.center.y, r: 1.2, allowAsleep: true, onHit: (h) => this._onGongHit(h) });
+    this.malletCooldown = 0;
+    if (this.malletPrev) this.malletPrev.leafId = null;
+    if (this.cloudPanel) {
+      this.cloudPanel.visible = true;
+      this.cloudPanel.material.opacity = 0.95;
+    }
+    this.dragonFlight?.reset();
+    this.residents?.reset();
+    this.studyFinale?.reset();
+    this.finaleSlots = null;
+    this.portals?.reset();
+    this.moonWindow?.reset();
+    this.plaques?.reset();
+    this.hoveredGrab = null;
+    this.dishAbsorbing = false;
+    this.springThawT = 0;
+    this.springCrack = false;
+    this.fanlouWinter = 0;
+    this.pendingPuppetSwap = null;
+    this.puppetGrabOffset = null;
+    this.loopExit = null;
+    if (this.lightPool) this.lightPool.focusPoints = [];
+    this.portalDive = null;
+    this.portalCooldown = 0;
+    this.pendingPortalHint = 0;
+    this.portalHintShown = false;
+    this.inkLineStrength = 1;
+    this._lookHold = null;
+    if (this.fanlouMoonGlow) this.fanlouMoonGlow.material.opacity = 0;
+    {
+      const L = this.worldRefs.lights;
+      L.keyLight.intensity = 2.4;
+      L.ambient.intensity = 1.2;
+      L.fillLight.intensity = 0.55;
+      L.bounceLight.intensity = 0.32;
+    }
+    this.dishMesh.scale.setScalar(1);
+    this.dishMesh.visible = true;
+    // 从重屏书房（远在地下）重开时，把镜头直接放回樊楼前，不让它一路飞穿场景
+    if (this.cameraRef && this.cameraRef.position.y < -100) {
+      this.cameraRef.position.set(3.2, 10.6, 34.5);
+      this.cameraRef.lookAt(0, 10, 0);
+    }
     this.grandTheater.root.visible = false;
     this.grandTheater.setAudienceCount(0, 0, 0);
     this.grandTheater.setVipLanternWarmth(0);
@@ -783,6 +978,11 @@ export class GameEngine {
         if (v.shockTimer !== undefined) v.shockTimer = 0;
         if (v.galeTimer !== undefined) v.galeTimer = 0;
         if (v.flareTimer !== undefined) v.flareTimer = 0;
+        if (v.kind === 'outerShadowLamp') {
+          v.shadowY = v.baseShadowY;
+          v.puppetZ = puppetZForShadowY(v.shadowY);
+          v.flickTimer = 0;
+        }
         if (v.mesh.userData.shockRing) v.mesh.userData.shockRing.material.opacity = 0;
       } else {
         v.lx = v.baseX;
@@ -843,6 +1043,8 @@ export class GameEngine {
     this.dish.resetFreeze = 0;
     this.dish.launchGrace = 0;
     this.dish.stuckTimer = 0;
+    this.dish.onShadow = false;
+    this.dish.underwater = false;
     this.guideFirefly.group.visible = false;
     this.chargeArcMesh.visible = false;
     this.shieldAuraSprite.material.opacity = 0;
@@ -866,15 +1068,23 @@ export class GameEngine {
     const bianhe = this.leavesMap['leaf-bianhe'];
     if (bianhe) {
       bianhe.revived = false;
-      bianhe.bridgeUnlocked = false;
+      bianhe.riverThawed = false;
+      bianhe.thawFade = 0;
+      bianhe.cheerTimer = 0;
       bianhe.iceSheetMesh.visible = true;
-      bianhe.iceSheetMesh.scale.set(1, 1, 1);
-      if (bianhe.iceDomeMesh) bianhe.iceDomeMesh.visible = true;
-      if (bianhe.bridgeTetherMat) {
-        bianhe.bridgeTetherMat.color.setHex(0x8bc7ff);
-        bianhe.bridgeTetherMat.emissive.setHex(0x4b94d4);
-      }
+      bianhe.iceMat.opacity = 0.95;
+      bianhe.waterGroup.visible = false;
+      bianhe.waterMat.uniforms.uAlpha.value = 0;
+      bianhe.waterMat.uniforms.uMoon.value = 0;
+      bianhe.waterTopMat.opacity = 0;
+      bianhe.reflection.visible = false;
+      bianhe.reflectionMat.opacity = 0;
+      bianhe.moonRingMat.opacity = 0;
+      bianhe.moonDiscMat.opacity = 0;
+      if (bianhe.ferryman) bianhe.ferryman.visible = true;
+      for (const w of bianhe.watchers || []) w.position.y = w.userData.baseY;
       bianhe.bridgeLanternMat.emissive.setHex(0x4574a3);
+      bianhe.bridgeLanternMat.color.setHex(0x95b8d9);
       bianhe.warmLight.intensity = 0.3;
       bianhe.goalBeacon.material.color.setHex(0x76b8f5);
     }
@@ -925,6 +1135,14 @@ export class GameEngine {
       dengshi.dragonMat.color.setHex(0x63486b);
       dengshi.dragonMat.emissiveIntensity = 0.15;
       dengshi.warmLight.intensity = 0.25;
+      dengshi.eyeDotted = false;
+      for (const p of dengshi.dragonPupils || []) p.visible = false;
+      if (dengshi.dragonHead) {
+        dengshi.dragonHead.visible = true;
+        dengshi.dragonHead.position.set(4.2, 17.6, -0.2);
+        dengshi.dragonHead.rotation.set(0, 0, 0);
+      }
+      if (dengshi.eyeSocketMat) dengshi.eyeSocketMat.opacity = 0;
     }
     const wardrum = this.vessels.find((v) => v.id === 'rig-wardrum');
     if (wardrum?.mesh?.userData?.awakenHalo) {
@@ -958,6 +1176,8 @@ export class GameEngine {
 
   _isVesselUnlocked(v) {
     if (!v) return false;
+    // 影戏灯要等第一件影人（樊楼墙上那朵祥云）剪下来挂上才亮
+    if (v.kind === 'outerShadowLamp' && !this.shadowPlay?.active) return false;
     if (v.isOuterRig) {
       if (this.theaterWave < 1) return false;
       return v.waveRequired <= this.theaterWave;
@@ -982,6 +1202,10 @@ export class GameEngine {
     this.cameraRef = camera;
     this.mouseNdc.set(ndcX, ndcY);
     this.mouseActive = true;
+    if (this.studyFinale?.table?.active) this.studyFinale.table.onPointerMove(this.mouseNdc);
+    if (this.puppetPress && !this.puppetPress.moved && Math.hypot(ndcX - this.puppetPress.x, ndcY - this.puppetPress.y) > 0.03) {
+      this.puppetPress.moved = true;
+    }
     this._v1.set(ndcX, ndcY, 0.5).unproject(camera);
     this._v2.copy(this._v1).sub(camera.position).normalize();
     const t = -camera.position.z / this._v2.z;
@@ -993,14 +1217,56 @@ export class GameEngine {
 
     if (this.dragState) {
       this._updateActiveDrag();
+      const canvasEl = document.getElementById('game-canvas');
+      if (canvasEl) canvasEl.style.cursor = 'grabbing';
     } else if (this.isInTheater()) {
       this._updateTheaterHandleHover();
       const canvasEl = document.getElementById('game-canvas');
       if (canvasEl) {
-        const canGrab = Boolean(this.hoveredHandleLeafId || this.hoveredHingeIdx >= 0 || this.hoveredSlideId);
-        canvasEl.style.cursor = canGrab ? 'grab' : 'crosshair';
+        const overShadow = Boolean(this._puppetUnderMouse(true));
+        const canGrab = Boolean(this.hoveredHandleLeafId || this.hoveredHingeIdx >= 0 || this.hoveredSlideId || this.hoveredGrab || overShadow);
+        canvasEl.style.cursor = this.shadowPlay?.ctl.dragging ? 'grabbing' : canGrab ? 'grab' : 'crosshair';
       }
     }
+  }
+
+  /** 镜头动了、手没动：每帧按此刻的镜头重算鼠标在画面平面上的落点（拖拽才不会"飘"） */
+  _refreshMouseWorld(camera) {
+    if (!camera || !this.mouseActive) return;
+    this._mw1.set(this.mouseNdc.x, this.mouseNdc.y, 0.5).unproject(camera);
+    this._mw2.copy(this._mw1).sub(camera.position).normalize();
+    if (Math.abs(this._mw2.z) < 1e-5) return;
+    const t = -camera.position.z / this._mw2.z;
+    this.mouseWorld.copy(camera.position).addScaledVector(this._mw2, t);
+  }
+
+  /** 鼠标那条视线打在 z = zPlane 这一层上的点（影子落在画面 / 霜纸上时，按那一层取点，手和影才对得上） */
+  _mouseOnPlane(zPlane, out) {
+    const cam = this.cameraRef;
+    if (!cam || !this.mouseActive) return out.copy(this.mouseWorld);
+    this._mw1.set(this.mouseNdc.x, this.mouseNdc.y, 0.5).unproject(cam);
+    this._mw2.copy(this._mw1).sub(cam.position).normalize();
+    if (Math.abs(this._mw2.z) < 1e-5) return out.copy(this.mouseWorld);
+    const t = (zPlane - cam.position.z) / this._mw2.z;
+    return out.copy(cam.position).addScaledVector(this._mw2, t);
+  }
+
+  /** 鼠标此刻是不是按在影子上（附身影戏灯时） */
+  _puppetUnderMouse(any = false) {
+    const sp = this.shadowPlay;
+    if (!sp?.active || !this.isInTheater() || sp.acquiring) return null;
+    if (!any && this.currentHostId !== 'rig-shadowlamp') return null;
+    for (const leafId of this.screenSystem.leaves.keys()) {
+      if (this.screenSystem.isPocketed(leafId)) continue;
+      const info = sp.getPlatform(leafId);
+      if (!info || !info.visible) continue;
+      const leaf = this.screenSystem.leaves.get(leafId);
+      const frosted = !this._isLeafAwake(leafId) && Boolean(leaf?.frame?.frostVeil?.visible && leaf.frame.frostVeilMat.opacity > 0.12);
+      const m = this._mouseOnPlane((leaf?.curZ || 0) + (frosted ? 2.42 : -0.22), this._v5);
+      const lp = this.screenSystem.worldToLeaf(leafId, m.x, m.y, m.z, this._v6);
+      if (Math.abs(lp.x - info.cx) < info.sw * 0.5 && Math.abs(lp.y - info.cy) < info.sh * 0.55) return { leafId, info };
+    }
+    return null;
   }
 
   _syncRightMouseAim() {
@@ -1022,6 +1288,10 @@ export class GameEngine {
   }
 
   onKeyDown(code) {
+    if (this.studyFinale?.table?.active) {
+      this.studyFinale.table.onKey(code, true);
+      return;
+    }
     if (this.guidePaused) return;
     this.keys.add(code);
     this.idleTimer = 0;
@@ -1048,6 +1318,29 @@ export class GameEngine {
         this._enterBulletTime();
       }
       return;
+    }
+
+    // 影戏灯：手签（Q / E）、转身（F）、换影人（Tab / 1·2·3）
+    if (this.isInTheater() && !this.bulletTime && this.getCurrentHost()?.kind === 'outerShadowLamp' && this.shadowPlay.active) {
+      const sp = this.shadowPlay;
+      if (code === 'KeyQ' || code === 'KeyE') {
+        this._puppetAction(this.getCurrentHost(), true);
+        return;
+      }
+      if (code === 'KeyF') {
+        sp.flip();
+        this.cb.onAudio?.('puppetFlip');
+        return;
+      }
+      if (code === 'Tab') {
+        if (sp.cycle(1)) this.cb.onAudio?.('puppetSwap');
+        return;
+      }
+      const pick = { Digit1: 'cloud', Digit2: 'bridge', Digit3: 'figure' }[code];
+      if (pick) {
+        if (sp.setActive(pick)) this.cb.onAudio?.('puppetSwap');
+        return;
+      }
     }
 
     if (code === 'KeyR' && this.isInteractivePlay()) {
@@ -1097,6 +1390,11 @@ export class GameEngine {
         this._triggerSpotlightFlare(host);
         return;
       }
+      if (host.kind === 'outerShadowLamp') {
+        this.usedKinds.add(host.kind);
+        if (code === 'KeyJ') this._puppetAction(host, true);
+        return;
+      }
 
       if (this._canHostCharge(host) && !this.charging) {
         this.charging = true;
@@ -1115,6 +1413,9 @@ export class GameEngine {
 
   onKeyUp(code) {
     this.keys.delete(code);
+    if ((code === 'KeyQ' || code === 'KeyE' || code === 'KeyJ') && this.getCurrentHost()?.kind === 'outerShadowLamp') {
+      this._puppetAction(this.getCurrentHost(), false);
+    }
     if (code === 'Space') {
       this.spaceDown = false;
       if (this.bulletTime) this._releaseBulletTime();
@@ -1157,10 +1458,19 @@ export class GameEngine {
       this._triggerSpotlightFlare(host);
       return true;
     }
+    if (host.kind === 'outerShadowLamp') {
+      this.usedKinds.add(host.kind);
+      this._puppetAction(host, true);
+      return true;
+    }
     return false;
   }
 
   onPointerDown(button = 0) {
+    if (this.studyFinale?.table?.active) {
+      this.studyFinale.table.onPointerDown(button, this.cameraRef);
+      return;
+    }
     if (this.guidePaused) return;
     this.idleTimer = 0;
     if (this.state === 'intro') {
@@ -1193,24 +1503,71 @@ export class GameEngine {
     this.pointerDownTime = performance.now();
     this.mouseActive = true;
 
+    // 没附身影戏灯也能直接"捏住"画上的影子：一按就附上灯、提起主签（不用先进慢镜挑宿主）
+    if (this.isInTheater() && this.shadowPlay.active && this.getCurrentHost()?.kind !== 'outerShadowLamp' && !this.shadowPlay.acquiring) {
+      this._updateTheaterHandleHover();
+      if (!this.hoveredHandleLeafId && this.hoveredHingeIdx < 0 && !this.hoveredGrab && this._puppetUnderMouse(true)) {
+        const lamp = this.vessels.find((v) => v.id === 'rig-shadowlamp');
+        if (lamp && lamp.mesh.visible) {
+          this.currentHostId = lamp.id;
+          lamp.actionPulse = 0.85;
+          this.charging = false;
+          this.rightMouseCharging = false;
+          this._hideTrajectory();
+          this.cb.onAudio?.('possess');
+        }
+      }
+    }
+
+    // 附身影戏灯时：左键按住 = 提起主签拖影人（指着别的器物 / 屏风提手时才是换宿主、排屏）
+    // 按在别的器物上：轻点一下 = 换宿主；按住拖动 = 照样拖影人（不会再一拖就误换宿主）
+    if (this.isInTheater() && this.getCurrentHost()?.kind === 'outerShadowLamp' && this.shadowPlay.active) {
+      this._updateTargeting();
+      this._updateTheaterHandleHover();
+      if (!this.hoveredHandleLeafId && this.hoveredHingeIdx < 0 && !this.hoveredGrab) {
+        const under = this._puppetUnderMouse();
+        // 按在影子上 = 捏住那片皮子：影子不跳到手底下，跟着手一起走；按在别处 = 影子滑过来
+        const other = !under && this.hoveredTargetId && this.hoveredTargetId !== this.currentHostId ? this.hoveredTargetId : null;
+        this.puppetPress = { t: performance.now(), x: this.mouseNdc.x, y: this.mouseNdc.y, other, moved: false };
+        const sp = this.shadowPlay;
+        const mp = this._mouseOnPlane(sp.zP ?? 0, this._v5);
+        this.puppetGrabOffset = under ? { x: sp.state.sx - mp.x, y: sp.state.sy - mp.y } : { x: 0, y: 0 };
+        sp.ctl.dragging = true;
+        if (!other) sp.setTarget(mp.x + this.puppetGrabOffset.x, mp.y + this.puppetGrabOffset.y);
+        this.cb.onAudio?.('puppetGrab');
+        return;
+      }
+    }
+
+    // 月洞里那幅画的金环 / 春暖冬寒两块匾 / 合页金枢：直接上手（不进"导演"慢镜，也不会误换宿主）
+    if (this.isInTheater() && this.cameraRef) {
+      this._updateTheaterHandleHover();
+      if (this.hoveredGrab === 'moonRing' && this.moonWindow.beginDrag(this.raycaster)) {
+        this.dragState = { type: 'moonRing' };
+        this.directorUsed = true;
+        return;
+      }
+      if (this.hoveredGrab && this.hoveredGrab.startsWith('plaque:')) {
+        const kind = this.hoveredGrab.slice(7);
+        if (this.plaques.beginDrag(kind, this.raycaster)) {
+          this.dragState = { type: 'plaque', kind };
+          this.directorUsed = true;
+          return;
+        }
+      }
+      if (this.hoveredHingeIdx >= 0) {
+        this._toggleHingeAt(this.hoveredHingeIdx);
+        return;
+      }
+    }
+
     this._enterBulletTime();
 
     // 在剧场模式下检查班主之手是否抓中了：屏风金提手 / 合页金枢 / 拉洋片景片
     if (this.isInTheater() && this.cameraRef) {
       this._updateTheaterHandleHover();
       if (this.hoveredHingeIdx >= 0) {
-        if (this.screenSystem.toggleHinge(this.hoveredHingeIdx, this.theaterWave)) {
-          this.directorUsed = true;
-          this.directorProgress.hinge = true;
-          this.cb.onDirectorUsed?.();
-          this.cb.onAudio?.('hingeFold');
-          this.hitstopTimer = 0.025;
-          const hm = this.screenSystem.hingeMedallions[this.hoveredHingeIdx];
-          const wp = new THREE.Vector3();
-          hm.group.getWorldPosition(wp);
-          this._spawnParticles(wp.x, wp.y, 14, SONG_PALETTE.gold, false, wp.z + 0.4);
-          this._emitCommentary('hingeFold', '咔哒一折！两扇屏风贴面相对！');
-        }
+        this._toggleHingeAt(this.hoveredHingeIdx);
         return;
       }
       if (this.hoveredHandleLeafId) {
@@ -1251,7 +1608,21 @@ export class GameEngine {
 
   onPointerUp(button = 0) {
     this.pointerDown = false;
+    if (this.shadowPlay?.ctl.dragging && button === 0) {
+      this.shadowPlay.ctl.dragging = false;
+      this.puppetGrabOffset = null;
+      const pp = this.puppetPress;
+      this.puppetPress = null;
+      if (pp?.other && !pp.moved && performance.now() - pp.t < 450 && this.isInteractivePlay()) {
+        this._launchSpiritTo(pp.other);
+      }
+      return;
+    }
     if (!this.isInteractivePlay()) return;
+    if (button === 2 && this.getCurrentHost()?.kind === 'outerShadowLamp') {
+      this._puppetAction(this.getCurrentHost(), false);
+      return;
+    }
 
     if (button === 2 && this.rightMouseCharging) {
       this.rightMouseCharging = false;
@@ -1274,9 +1645,27 @@ export class GameEngine {
       this.hoveredHandleLeafId = null;
       this.hoveredHingeIdx = -1;
       this.hoveredSlideId = null;
+      this.hoveredGrab = null;
       return;
     }
     this.raycaster.setFromCamera(this.mouseNdc, this.cameraRef);
+    // 月洞画的金环、两块匾：优先于屏风提手
+    this.hoveredGrab = null;
+    if (!this.dragState) {
+      if (this.moonWindow?.pick(this.raycaster)) this.hoveredGrab = 'moonRing';
+      else {
+        const pk = this.plaques?.pick(this.raycaster);
+        if (pk) this.hoveredGrab = `plaque:${pk}`;
+      }
+    }
+    if (this.moonWindow) this.moonWindow.hover = this.hoveredGrab === 'moonRing';
+    if (this.plaques) this.plaques.hover = this.hoveredGrab && this.hoveredGrab.startsWith('plaque:') ? this.hoveredGrab.slice(7) : null;
+    if (this.hoveredGrab) {
+      this.hoveredHandleLeafId = null;
+      this.hoveredHingeIdx = -1;
+      this.hoveredSlideId = null;
+      return;
+    }
     const pickables = [];
     for (let s = 0; s < 4; s++) {
       if (!this.screenSystem.isSlotUnlocked(s, this.theaterWave)) continue;
@@ -1312,7 +1701,7 @@ export class GameEngine {
       const curSlot = this.screenSystem.getSlotIndex(leaf.id);
       for (let s = 0; s < 4; s++) {
         if (s === curSlot || !this.screenSystem.isSlotUnlocked(s, this.theaterWave)) continue;
-        const slotWorldX = this.screenSystem.assemblyOffsetX + (s - 1.5) * this.screenSystem.span;
+        const slotWorldX = this.screenSystem.slotWorldX(s);
         if (Math.abs(leaf.dragWorldX - slotWorldX) < 8.5) {
           this.screenSystem.swapSlots(curSlot, s, this.theaterWave);
           this.directorProgress.swapOrSlide = true;
@@ -1328,7 +1717,41 @@ export class GameEngine {
       if (sl) {
         sl.tabGroup.position.set(this.mouseWorld.x, THREE.MathUtils.clamp(this.mouseWorld.y, 3, 24), 4.0);
       }
+    } else if (this.dragState.type === 'moonRing' || this.dragState.type === 'plaque') {
+      if (this.cameraRef) this.raycaster.setFromCamera(this.mouseNdc, this.cameraRef);
+      if (this.dragState.type === 'moonRing') this.moonWindow.dragTo(this.raycaster);
+      else this.plaques.dragTo(this.raycaster);
     }
+  }
+
+  /** 点合页金枢：两扇屏风折起来（再点展平）。折缝里两个世界就挨上了 */
+  _toggleHingeAt(h) {
+    if (!this.screenSystem.toggleHinge(h, this.theaterWave)) return false;
+    const folded = this.screenSystem.hinges[h];
+    this.directorUsed = true;
+    this.directorProgress.hinge = true;
+    this.cb.onDirectorUsed?.();
+    this.cb.onAudio?.(folded ? 'hingeFold' : 'hingeUnfold');
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.02);
+    this.cameraShake = Math.max(this.cameraShake, folded ? 0.14 : 0.08);
+    const wp = this.screenSystem.hingeWorldPos(h, new THREE.Vector3());
+    this._spawnParticles(wp.x, wp.y, 14, SONG_PALETTE.gold, false, wp.z + 0.4);
+    if (folded && !this.stage.foldedOnce) {
+      this.stage.foldedOnce = true;
+      this._emitCommentary('hingeFold', '');
+    }
+    return true;
+  }
+
+  /** 这一折往 dir 那边的折缝开着吗（合页折起、隔壁醒着）：开着就返回隔壁的 id */
+  _foldOpenTo(leafId, dir) {
+    if (!this.isInTheater() || leafId === 'outer') return null;
+    const ss = this.screenSystem;
+    const nb = ss.neighborOf(leafId, dir, this.theaterWave);
+    if (!nb) return null;
+    const h = dir > 0 ? ss.hingeBetween(leafId, nb) : ss.hingeBetween(nb, leafId);
+    if (h < 0 || !ss.hinges[h] || ss.hingeFoldT[h] < 0.85) return null;
+    return this._isLeafAwake(nb) ? nb : null;
   }
 
   _finishActiveDrag() {
@@ -1357,6 +1780,10 @@ export class GameEngine {
           this._emitCommentary('slideSwap', `${sl.name} 抽插入「${this.leavesMap[targetLeafId].title}」！`);
         }
       }
+    } else if (this.dragState.type === 'moonRing') {
+      this.moonWindow.endDrag();
+    } else if (this.dragState.type === 'plaque') {
+      this.plaques.endDrag();
     }
     this.dragState = null;
   }
@@ -1498,11 +1925,23 @@ export class GameEngine {
     if (originLeafId === 'leaf-fanlou' && this.state === 'playing') {
       if (this.dish.floor === 3 && ox < 2.2) candidates.push({ id: 'moon-gate', x: 2.2, y: 18.0 });
       candidates.push({ id: 'goal-fanlou', x: FLOOR_LAYOUT.goal.x, y: FLOOR_LAYOUT.goal.y });
+    } else if (originLeafId === 'leaf-bianhe') {
+      // 月心被石拱封住：磁吸点放在拱脚外侧的水面——从那儿入水，潮汐会把菜牵进月心
+      const b = this.leavesMap['leaf-bianhe'];
+      if (b?.riverThawed && !b.revived) {
+        candidates.push({ id: 'bianhe-dive-l', x: -(BIANHE.R_OUT + 0.9), y: BIANHE.RIVER_Y + 0.2 });
+        candidates.push({ id: 'bianhe-dive-r', x: BIANHE.R_OUT + 0.9, y: BIANHE.RIVER_Y + 0.2 });
+      }
     } else {
       const leaf = this.leavesMap[originLeafId];
-      if (leaf?.goalLocal && !leaf.revived) {
+      if (leaf?.goalLocal && !leaf.revived && !leaf.eyeDotted) {
         candidates.push({ id: `goal-${originLeafId}`, x: leaf.goalLocal.lx, y: leaf.goalLocal.ly });
       }
+    }
+    // 团扇画也是磁吸点：大致朝扇面扔，就进得去
+    const portalHere = this.isInTheater() ? this.portals?.get(originLeafId) : null;
+    if (portalHere && portalHere.awake && portalHere.reveal > 0.85) {
+      candidates.push({ id: `portal-${originLeafId}`, x: portalHere.spot.x, y: portalHere.spot.y, radius: portalHere.spot.r + 1.5 });
     }
 
     const ASSIST_RADIUS = 2.1;
@@ -1520,8 +1959,9 @@ export class GameEngine {
       if (sy < 0 || sy > 23) continue;
       for (const c of candidates) {
         const d = Math.hypot(sx - c.x, sy - c.y);
-        if (d >= ASSIST_RADIUS) continue;
-        let pull = Math.min(1, (1 - d / ASSIST_RADIUS) / ASSIST_CORE);
+        const R = c.radius || ASSIST_RADIUS;
+        if (d >= R) continue;
+        let pull = Math.min(1, (1 - d / R) / ASSIST_CORE);
         if (this.assistLockId === c.id) pull = Math.min(1.25, pull * LOCK_BONUS);
         if (pull > bestPull) {
           bestPull = pull;
@@ -1717,9 +2157,6 @@ export class GameEngine {
         this.dish.onHostId = null;
         this.dish.launchGrace = 0.36;
         this.dish.temp = Math.min(100, this.dish.temp + (host.kind === 'pinballGear' ? 12 : 4));
-        if (host.kind === 'waterWheel') {
-          this._unlockBianheBridge();
-        }
         this.cb.onAudio?.(host.kind === 'pinballGear' ? 'gearPinball' : 'toss');
       } else {
         this.bufferedLaunchTimer = 0.18;
@@ -1763,11 +2200,27 @@ export class GameEngine {
     this._spawnParticles(wp.x, wp.y + 1.0, 20, 0xe3a832, false, wp.z + 0.3);
 
     const heatMul = this._getHeatMomentumFactor();
-    for (const m of this.managers) {
-      if (m.floor === 2) {
-        m.stunTimer = 7.0;
-        m.alertTimer = 0;
+    // 鼓声震懵二楼巡楼掌柜
+    let stunned = false;
+    if (host.leafId === 'leaf-fanlou') {
+      for (const m of this.managers) {
+        if (m.floor === host.floor) {
+          if (m.stunTimer <= 0) stunned = true;
+          m.stunTimer = 7.0;
+          m.alertTimer = 0;
+        }
       }
+    }
+    const firstOpen = host.leafId === 'leaf-fanlou' && host.floor === 2 && !this.hatch23Latched;
+    // 鼓声上楼：三楼天井的闸板应声而开（此后常开）
+    if (firstOpen) {
+      this.hatch23Latched = true;
+      this.hatch23Pulse = 1.0;
+      this.cb.onAudio?.('hatchOpen');
+      const hp = this.screenSystem.leafToWorld('leaf-fanlou', (FLOOR_LAYOUT.hatch23.xMin + FLOOR_LAYOUT.hatch23.xMax) / 2, FLOOR_LAYOUT.floor3Y, 0.4, new THREE.Vector3());
+      this._spawnParticles(hp.x, hp.y - 0.3, 18, SONG_PALETTE.gold, false, hp.z);
+      const acro = this.vessels.find((v) => v.id === 'acrobat-2');
+      if (acro) acro.guidePulseTimer = 2.8;
     }
     if (this.dish.leafId === host.leafId && Math.hypot(this.dish.x - host.lx, this.dish.y - host.ly) < 3.8) {
       this.dish.vy = Math.max(this.dish.vy, 9.8 * heatMul);
@@ -1775,7 +2228,10 @@ export class GameEngine {
       this.dish.onHostId = null;
       this.dish.launchGrace = 0.36;
     }
-    this._emitCommentary('drumBoom', '醒木大鼓轰响，震懵二楼掌柜！');
+    this._emitCommentary(
+      'drumBoom',
+      firstOpen ? '醒木一响，掌柜发懵，三楼天井应声而开！' : stunned ? '醒木大鼓轰响，震懵二楼掌柜！' : '醒木大鼓轰响！'
+    );
   }
 
   _triggerChimeStrike(host) {
@@ -1793,13 +2249,7 @@ export class GameEngine {
     const wp = this._getVesselWorldPos(host, new THREE.Vector3());
     this._spawnParticles(wp.x, wp.y + 1.2, 16, SONG_PALETTE.gold, true, wp.z + 0.4);
 
-    if (this.dish.leafId === host.leafId && Math.hypot(this.dish.x - host.lx, this.dish.y - host.ly) < 6.5 + host.resonance * 2.0) {
-      this.dish.vy = Math.max(this.dish.vy, 9.8 + host.resonance * 2.2);
-      this.dish.temp = Math.min(100, this.dish.temp + 10 + host.resonance * 5);
-      this.dish.onHostId = null;
-      this.dish.launchGrace = 0.36;
-    }
-
+    // 先判"报时"有没有报齐（连敲两下以内算共振），再把菜送出去——报齐了、天枢开了，钟声就把菜直送进浑仪
     if (host.resonance >= 2) {
       const jiguan = this.leavesMap['leaf-jiguan'];
       if (jiguan && !jiguan.chimeActivated) {
@@ -1819,6 +2269,21 @@ export class GameEngine {
         this._emitCommentary('chimeResonance', '编钟三叠共振！声浪直冲天枢！');
       }
     }
+    if (this.dish.leafId === host.leafId && Math.hypot(this.dish.x - host.lx, this.dish.y - host.ly) < 6.5 + host.resonance * 2.0) {
+      const jg = this.leavesMap['leaf-jiguan'];
+      const coreOpen = host.leafId === 'leaf-jiguan' && jg && !jg.coreShieldMesh?.visible && !jg.revived;
+      if (coreOpen) {
+        const T = 0.82;
+        const g = this.dish.temp < 45 ? 19.5 : 15.2;
+        this.dish.vx = (0 - this.dish.x) / T;
+        this.dish.vy = (17.2 - this.dish.y + 0.5 * g * T * T) / T;
+      } else {
+        this.dish.vy = Math.max(this.dish.vy, 9.8 + host.resonance * 2.2);
+      }
+      this.dish.temp = Math.min(100, this.dish.temp + 10 + host.resonance * 5);
+      this.dish.onHostId = null;
+      this.dish.launchGrace = 0.36;
+    }
   }
 
   _checkJiguanCoreUnlock(jiguan) {
@@ -1831,26 +2296,8 @@ export class GameEngine {
     }
   }
 
-  _unlockBianheBridge() {
-    const bianhe = this.leavesMap['leaf-bianhe'];
-    const boat = this.vessels.find((v) => v.id === 'bianhe-boat');
-    if (!bianhe || bianhe.bridgeUnlocked) return;
-    if (boat?.frozen) {
-      const boatWp = this._getVesselWorldPos(boat, new THREE.Vector3());
-      this._spawnParticles(boatWp.x, boatWp.y + 1.5, 14, 0x9bdcff, true, boatWp.z + 0.4);
-      boat.guidePulseTimer = 2.4;
-      return;
-    }
-    bianhe.bridgeUnlocked = true;
-    if (bianhe.iceDomeMesh) bianhe.iceDomeMesh.visible = false;
-    if (bianhe.bridgeTetherMat) {
-      bianhe.bridgeTetherMat.color.setHex(0xffdf7a);
-      bianhe.bridgeTetherMat.emissive.setHex(0xff9b29);
-    }
-    const wp = this.screenSystem.leafToWorld('leaf-bianhe', 7.6, 10.25, 0.4, new THREE.Vector3());
-    this._spawnParticles(wp.x, wp.y, 18, 0xbbe6ff, false, wp.z);
-    this.cb.onAudio?.('iceShatter');
-  }
+  /** 旧版"冰穹锁桥"已由镜花水月取代：保留空方法以兼容外部调用 */
+  _unlockBianheBridge() {}
 
   _triggerSpotlightFlare(host) {
     if (this.actionCooldown > 0) return;
@@ -1882,13 +2329,9 @@ export class GameEngine {
     }
   }
 
+  /** 汴河桥额上挂的还是"冬寒"：冰化不开（春暖、冬寒两块匾对调之后才化） */
   _isSnowBlockingBianhe() {
-    if (!this.isInTheater()) return false;
-    const bianheSlot = this.screenSystem.getSlotIndex('leaf-bianhe');
-    const curtain = this.vessels.find((v) => v.id === 'rig-curtain');
-    const leakSlotX = this.screenSystem.assemblyOffsetX + (1 - 1.5) * this.screenSystem.span;
-    const curtainBlocks = curtain && Math.abs(curtain.wx - leakSlotX) < 11.5;
-    return bianheSlot === 1 && !curtainBlocks;
+    return !this.stage?.plaquesSwapped;
   }
 
   _triggerOuterWarDrum(host) {
@@ -1954,7 +2397,24 @@ export class GameEngine {
     this.cb.onAudio?.('iceShatter');
     const wp = this._getVesselWorldPos(boat, new THREE.Vector3());
     this._spawnParticles(wp.x, wp.y + 1.1, 22, 0xbbe6ff, false, wp.z + 0.4);
-    this._emitCommentary('iceShatter', '咔嚓冰解！汴河风帆破冰出航！');
+    this._onRiverThawed();
+  }
+
+  /** 冰化成水：倒影浮现，半座虹桥补成一轮满月；千江之月一齐应和 */
+  _onRiverThawed() {
+    const b = this.leavesMap['leaf-bianhe'];
+    if (!b || b.riverThawed || this._isSnowBlockingBianhe()) return;
+    b.riverThawed = true;
+    b.thawFade = 0;
+    b.waterGroup.visible = true;
+    b.reflection.visible = true;
+    b.cheerTimer = 2.4;
+    this.moonPulse = 1.35;
+    this.pendingMoonChime = 0.55;
+    this.cb.onAudio?.('riverThaw');
+    const c = this.screenSystem.leafToWorld('leaf-bianhe', 0, BIANHE.RIVER_Y, 1.2, new THREE.Vector3());
+    this._spawnParticles(c.x, c.y + 0.4, 20, 0xfff1c6, true, c.z);
+    this._emitCommentary('moonFull', '半座虹桥加上半个倒影，竟合成一轮满月！');
   }
 
   _igniteFishLantern(fl, chainDelay = 0) {
@@ -1979,7 +2439,7 @@ export class GameEngine {
     const hasWind =
       this.bellowsGaleTimer > 0 ||
       this.screenSystem.getSlideOnLeaf('slide-cold-window') === 'leaf-dengshi';
-    const radius = hasWind ? 7.2 : 2.5;
+    const radius = hasWind ? 7.2 : 3.9;
     let chained = false;
     for (const other of dengshi.fishLanterns) {
       if (!other.lit && other.igniteDelay < 0) {
@@ -2043,17 +2503,57 @@ export class GameEngine {
   }
 
   _respawnInTheater(reason) {
+    const bh = this.leavesMap['leaf-bianhe'];
+    // 第二折还没活：菜回到汴河那座桥下（画已提出来）或者月洞画里——不用再从樊楼重扔一遍
+    // 汴河活了、机关坊还没活：菜回到汴河月边的水面上（水一往右流，它就漂过去）
+    const inBianhe = this.stage?.dishInWindow && bh && !bh.revived;
+    const onRiver = bh?.revived && !this.leavesMap['leaf-jiguan']?.revived;
+    if (inBianhe || onRiver) {
+      Object.assign(this.dish, {
+        leafId: 'leaf-bianhe',
+        x: inBianhe ? MOON_ARRIVAL.x : BIANHE.R_OUT + 1.1,
+        y: inBianhe ? (bh.riverThawed ? BIANHE.RIVER_Y + 0.1 : MOON_ARRIVAL.y) : BIANHE.RIVER_Y + 0.1,
+        vx: 0,
+        vy: 0,
+        onHostId: null,
+        onShadow: false,
+        shadowU: null,
+        underwater: false,
+        onWater: Boolean(onRiver || bh.riverThawed),
+      });
+      this.dish.temp = Math.max(92, this.dish.temp);
+      this.dish.resetFreeze = 0.3;
+      this.charging = false;
+      this._hideTrajectory();
+      this.cb.onAudio?.('checkpoint');
+      this._emitCommentary('reset', reason);
+      return;
+    }
+    // 剧场里的"温灶"是樊楼三楼那盏走马灯：菜在那儿回温，影戏灯照样够得着
+    const lantern3 = this.vessels.find((v) => v.id === 'lantern-3');
     this.dish.leafId = 'leaf-fanlou';
-    this.dish.x = -7.6;
-    this.dish.y = 2.4;
     this.dish.vx = 0;
     this.dish.vy = 0;
-    this.dish.onHostId = 'steamer-1';
-    this.dish.temp = Math.max(76, this.dish.temp);
+    this.dish.onShadow = false;
+    this.dish.shadowU = null;
+    this.dish.underwater = false;
+    this.dish.onWater = false;
+    if (lantern3) {
+      lantern3.lx = 7.4;
+      lantern3.ly = 15.2;
+      this.dish.x = 7.4;
+      this.dish.y = 16.6;
+      this.dish.onHostId = 'lantern-3';
+    } else {
+      this.dish.x = -7.6;
+      this.dish.y = 2.4;
+      this.dish.onHostId = 'steamer-1';
+    }
+    this.dish.temp = Math.max(92, this.dish.temp);
     this.dish.resetFreeze = 0.3;
     this.charging = false;
     this._hideTrajectory();
-    this.currentHostId = 'steamer-1';
+    this.currentHostId = this.shadowPlay?.active ? 'rig-shadowlamp' : lantern3 ? 'lantern-3' : 'steamer-1';
     this.cb.onAudio?.('checkpoint');
     this._emitCommentary('reset', reason);
   }
@@ -2063,13 +2563,32 @@ export class GameEngine {
     const urgent =
       eventType === 'revealPullback' ||
       eventType.startsWith('leafRevived') ||
-      eventType === 'grandFinale';
+      eventType === 'grandFinale' ||
+      eventType === 'moonFull' ||
+      eventType === 'moonPortal' ||
+      eventType === 'eyeDotted' ||
+      eventType === 'dragonOut' ||
+      eventType === 'residentOut' ||
+      eventType === 'chongping' ||
+      eventType === 'wake' ||
+      eventType === 'dreamLoop' ||
+      eventType === 'portalEnter' ||
+      eventType === 'portalArrive' ||
+      eventType === 'portalHint' ||
+      eventType === 'shadowFirst' ||
+      eventType === 'shadowCross' ||
+      eventType.startsWith('puppet') ||
+      eventType.startsWith('desk') ||
+      eventType === 'waterLink' ||
+      eventType === 'wheelLock' ||
+      eventType === 'gongOpen' ||
+      eventType === 'frameBlock';
     if (!urgent && now - this.lastEventTime < 2600) return;
     this.lastEventTime = now;
     this.cb.onCommentaryEvent?.({ eventType, hintText });
   }
 
-  _spawnParticles(x, y, count, color, upward = true, z = 0.35) {
+  _spawnParticles(x, y, count, color, upward = true, z = 0.35, bx = 0, by = 0) {
     let spawned = 0;
     for (const p of this.particlePool) {
       if (p.active) continue;
@@ -2077,7 +2596,7 @@ export class GameEngine {
       p.life = 0.55 + Math.random() * 0.45;
       p.maxLife = p.life;
       p.baseScale = 0.44 + Math.random() * 0.46;
-      p.vx = (Math.random() - 0.5) * 2.8;
+      p.vx = (Math.random() - 0.5) * 2.8 + bx;
       p.vy = upward ? 2.4 + Math.random() * 4.5 : (Math.random() - 0.5) * 4.4;
       p.sprite.position.set(x + (Math.random() - 0.5) * 0.8, y, z + (Math.random() - 0.5) * 0.35);
       p.sprite.material.color.setHex(color);
@@ -2127,7 +2646,9 @@ export class GameEngine {
     this.cb.onAudio?.('crowdCheer');
 
     if (leafId === 'leaf-bianhe') {
-      leaf.iceSheetMesh.visible = false;
+      this._onRiverThawed();
+      leaf.cheerTimer = 3.2;
+      this.moonPulse = Math.max(this.moonPulse, 1.2);
       leaf.bridgeLanternMat.emissive.setHex(0xff9b29);
       leaf.bridgeLanternMat.color.setHex(0xffe188);
       leaf.warmLight.intensity = 6.2;
@@ -2149,20 +2670,21 @@ export class GameEngine {
       leaf.warmLight.intensity = 6.8;
     }
 
+    // 画中人出画：戏活了，戏里的人也想看一回戏
+    this._spawnResidentFor(leafId);
+
     const revivedTotal = Object.values(this.leavesMap).filter((l) => l.revived).length;
 
+    // 剪影出画：这一折里最要紧的那样东西，揭下来变成一件皮影，挂到灯下（下一折的谜要用它）
+    this._cutRewardFor(leafId);
+
     if (this.theaterWave === 1 && leafId === 'leaf-bianhe') {
-      // 第一浪完成：开门进第一批 22 位看客 + 全面解锁第三、四折与剩余三座大机关！
+      // 第一折救活：门外避雪的百姓推门进来；另外两扇屏风展开（机关坊被排在了最右头）
       this.audienceTarget = 22;
       this.theaterWave = 2;
       this.state = 'theater_wave2';
-      this.wave2DrumAwakened = false;
       this.screenSystem.syncLayoutTargets(2);
-      for (const rig of this.grandTheater.outerRigs) {
-        rig.mesh.visible = true;
-        if (rig.id === 'rig-wardrum') rig.guidePulseTimer = 3.2;
-      }
-      this._emitCommentary('leafRevived1', '《汴河冰渡》活了！门外避雪百姓推门进来，全剧场大开！');
+      this._emitCommentary('leafRevived1', '《汴河虹桥》活了！门外避雪的百姓推门进来了。');
     } else if (revivedTotal === 3) {
       this.audienceTarget = 56;
       this.grandTheater.setVipLanternWarmth(0.65);
@@ -2170,7 +2692,8 @@ export class GameEngine {
     } else if (revivedTotal >= 4) {
       this.audienceTarget = 88;
       this.grandTheater.setVipLanternWarmth(1.0);
-      this._startGrandFinale();
+      // 先让最后一件影人（龙）剪下来、挂到灯下——四件影人齐了，再四屏合卷
+      this.pendingFinale = 3.0;
     }
     this._syncHud();
   }
@@ -2178,6 +2701,11 @@ export class GameEngine {
   _startGrandFinale() {
     this.state = 'finale';
     this.finaleTimer = 0;
+    this.shadowPlay.hideAll();
+    // 四影亮相：四件影人的彩影一齐落回各自出身的那一折（合卷那一帧会被拷进书房的屏风，留白就照着它挖）
+    this.shadowPlay.beginTableau();
+    this.cb.onAudio?.('tableau');
+    this.dish.onShadow = false;
     this.bulletTime = false;
     this.charging = false;
     this._hideTrajectory();
@@ -2192,11 +2720,1309 @@ export class GameEngine {
     }
   }
 
+
+  // ===========================================================================
+  // 画里画外 · 影戏
+  // ===========================================================================
+
+  /** 新一局的剧场进度 */
+  _freshStage() {
+    return {
+      cloudCut: false, // 祥云从樊楼墙上剪下来、挂到灯下（影戏灯亮）
+      bridgeCut: false, // 汴河救活 → 虹桥剪影
+      figureCut: false, // 机关坊救活 → 报时木人
+      dragonCut: false, // 灯市救活 → 龙
+      melting: null, // 热菜落在冰上，冰正在化
+      jiguanAwake: false, // 汴河的水流进了机关坊
+      waterLinked: false,
+      dengshiAwake: false, // 开市锣响了
+      dishInWindow: false, // 热菜掉进了樊楼月洞里那幅画（汴河那一扇还收在画里）
+      ringPulled: false, // 那幅画被拎出来、排进了屏风（三扇成了四扇）
+      plaquesSwapped: false, // 春暖 / 冬寒两块匾对调过了
+      riverFlow: -1, // 汴河往哪流：-1 往左淌（拍在左边画框上），+1 掉头往右（流过折缝、流进机关坊）
+      riverPhase: 0,
+      waterFlowing: false,
+      foldedOnce: false,
+    };
+  }
+
+  /**
+   * 抖签：影人猛地往上一抽，站在影上的热菜被颠起来；
+   * 抖完半拍里影子"散"着，接不住——想放菜下去，就抖一下再挪开（或者干脆把影人往灯那边退，离影为虚）。
+   */
+  _flickShadowPuppet(host) {
+    const sp = this.shadowPlay;
+    if (sp.active === 'figure') return;
+    if (!sp.flick()) return;
+    host.actionPulse = 1.0;
+    this.shadowLandBlock = 0.55;
+    this.cb.onAudio?.('shadowFlick');
+    if (this.dish.onShadow) {
+      this.dish.onShadow = false;
+      this.dish.shadowU = null;
+      this.dish.vy = 6.0;
+      this.dish.launchGrace = 0.2;
+    }
+  }
+
+  /** 影人的"动作键"：木人 = 手签抬臂（松手落槌）；云 / 桥 = 抖签 */
+  _puppetAction(host, down) {
+    const sp = this.shadowPlay;
+    if (!sp.active) return;
+    if (sp.active === 'figure') {
+      if (down && !sp.ctl.armHeld) {
+        sp.ctl.armHeld = true;
+        this.cb.onAudio?.('puppetArmUp');
+      } else if (!down && sp.ctl.armHeld) {
+        sp.ctl.armHeld = false;
+        this.cb.onAudio?.('puppetSwing');
+      }
+      return;
+    }
+    if (down) this._flickShadowPuppet(host);
+  }
+
+  /** 滚轮：影人进退（往前贴画 = 小而实，往后靠灯 = 大而虚） */
+  onWheel(deltaY) {
+    if (this.studyFinale?.table?.active) {
+      this.studyFinale.table.onWheel(deltaY);
+      return;
+    }
+    if (this.guidePaused || !this.isInTheater()) return;
+    const host = this.getCurrentHost();
+    if (host?.kind !== 'outerShadowLamp' || !this.shadowPlay.active) return;
+    this.shadowPlay.adjustDepth(deltaY > 0 ? 0.14 : -0.14);
+    this.cb.onAudio?.('puppetDepth', this.shadowPlay.ctl.k);
+  }
+
+  /** 槌头的影子扫过热菜：照着槌的去势把菜打出去（往上撩就往上飞，往下砸就往下走） */
+  _malletVsDish(dt) {
+    if (this.malletCooldown > 0) this.malletCooldown -= dt;
+    const d = this.dish;
+    const prev = this.malletPrev;
+    const m = d.leafId !== 'outer' ? this.shadowPlay.malletIn(d.leafId) : null;
+    if (!m) {
+      prev.leafId = null;
+      return;
+    }
+    if (prev.leafId === d.leafId && dt > 0 && this.malletCooldown <= 0 && !d.onHostId && this._isLeafAwake(d.leafId)) {
+      const mvx = (m.x - prev.x) / dt;
+      const mvy = (m.y - prev.y) / dt;
+      const spd = Math.hypot(mvx, mvy);
+      if (spd > 6 && Math.hypot(d.x - m.x, d.y - m.y) < m.r + 0.7) {
+        const s = THREE.MathUtils.clamp(spd * 0.5, 8, 16.5) / spd;
+        d.vx = mvx * s;
+        d.vy = Math.max(mvy * s, 4.0);
+        d.onShadow = false;
+        d.shadowU = null;
+        d.launchGrace = 0.3;
+        this.shadowLandBlock = 0.35;
+        this.malletCooldown = 0.35;
+        this.hitstopTimer = 0.045;
+        this.cameraShake = Math.max(this.cameraShake, 0.16);
+        this.cb.onAudio?.('malletHit');
+        const wp = this._getDishWorldPos(this._v5);
+        this._spawnParticles(wp.x, wp.y, 12, SONG_PALETTE.gold, false, wp.z + 0.3);
+      }
+    }
+    prev.x = m.x;
+    prev.y = m.y;
+    prev.leafId = d.leafId;
+  }
+
+  /** 顺水漂过接缝：只在汴河已化冻、而且右手边正好排着机关坊（水道口对得上）时才通 */
+  _tryWaterCrossing(dir, nextLeafId) {
+    if (!this.stage.waterLinked || dir <= 0) return false;
+    if (this.dish.leafId !== 'leaf-bianhe' || nextLeafId !== 'leaf-jiguan') return false;
+    if (Math.abs(this.dish.y - (BIANHE.RIVER_Y + 0.1)) > 1.3) return false;
+    const d = this.dish;
+    const wp = this._getDishWorldPos(this._v5);
+    d.leafId = 'leaf-jiguan';
+    d.x = -11.1;
+    d.y = this.waterLink?.inletY ?? BIANHE.RIVER_Y + 0.1;
+    d.vx = Math.max(2.5, Math.abs(d.vx));
+    d.vy = 0;
+    d.underwater = false;
+    d.onWater = true;
+    this.cb.onAudio?.('waterCross');
+    this._spawnParticles(wp.x, wp.y, 14, 0xd8f4ff, true, wp.z + 0.4);
+    this.borderFlash = Math.max(this.borderFlash, 0.45);
+    return true;
+  }
+
+  /** 这一折戏屏"醒着"吗（解锁且不在霜封里）——只有醒着的画，影子落上去才成墨 */
+  _isLeafAwake(leafId) {
+    if (!this.screenSystem.isLeafUnlocked(leafId, this.theaterWave)) return false;
+    // 机关坊要等汴河的水流进来才转得动；灯市要等开市那一声锣
+    if (leafId === 'leaf-jiguan') return Boolean(this.stage?.jiguanAwake);
+    if (leafId === 'leaf-dengshi') return Boolean(this.stage?.dengshiAwake);
+    return true;
+  }
+
+  _updateShadowPlay(dt) {
+    const lamp = this.vessels.find((v) => v.id === 'rig-shadowlamp');
+    if (!lamp) return;
+    const sp = this.shadowPlay;
+    const active = this.theaterWave >= 1 && lamp.mesh.visible && (this.isInTheater() || this.state === 'dragon') && Boolean(sp.active);
+    const possessed = this.currentHostId === lamp.id;
+    const pressHold = this.puppetPress && this.puppetPress.other && !this.puppetPress.moved;
+    if (possessed && sp.ctl.dragging && this.mouseActive && !pressHold) {
+      const off = this.puppetGrabOffset || { x: 0, y: 0 };
+      const mp = this._mouseOnPlane(sp.zP ?? 0, this._v5);
+      sp.setTarget(mp.x + off.x, mp.y + off.y);
+    }
+    // （对位吸附改成了"档"：虹桥对轮时由影戏台把影子整个落进那一档，见 _updateStageMechanics）
+    sp.highlight = sp.ctl.dragging || Boolean(this._puppetUnderMouse(true)) ? 1 : 0;
+    sp.update(dt, { active, possessed, elapsed: this.elapsed, isLeafAwake: (id) => this._isLeafAwake(id) });
+    // 兜菜：提着签子（鼠标拖 / WASD 推）把实影送到菜底下，菜就站上去——不用先把菜抛起来再赌落点
+    {
+      const d = this.dish;
+      const steering = sp.ctl.dragging || this.keys.has('KeyW') || this.keys.has('KeyA') || this.keys.has('KeyS') || this.keys.has('KeyD') ||
+        this.keys.has('ArrowUp') || this.keys.has('ArrowDown') || this.keys.has('ArrowLeft') || this.keys.has('ArrowRight');
+      if (
+        active && possessed && steering && this.isInTheater() && !d.onShadow && d.leafId !== 'outer' &&
+        !(d.launchGrace > 0) && !(this.shadowLandBlock > 0) && !this.portalDive && !this.jiguanWheel?.carry && !d.underwater &&
+        sp.scoop(d)
+      ) {
+        d.onHostId = null;
+        d.onWater = false;
+        this.dishSquash = Math.min(this.dishSquash, 0.8);
+        this.cb.onAudio?.('shadowLand');
+        const wp = this._getDishWorldPos(this._v5);
+        this._spawnParticles(wp.x, wp.y - 0.2, 8, 0xcfd6ff, false, wp.z + 0.3);
+        if (!this.shadowRideAnnounced) {
+          this.shadowRideAnnounced = true;
+          this._emitCommentary('shadowRide', '热菜踩着一朵影子云站住了！');
+        }
+      }
+    }
+    // 槌头的影子打中画里的锣 / 钟 / 热菜
+    for (const h of sp.hits) h.target.onHit?.(h);
+    this._malletVsDish(dt);
+    const ud = lamp.mesh.userData;
+    if (ud.puppetGroup) ud.puppetGroup.visible = false;
+    if (!lamp.mesh.visible) return;
+    const tgt = sp.beamTarget;
+    const dir = this._v6.set(tgt.x - lamp.wx, tgt.y - lamp.wy, tgt.z - lamp.wz);
+    const len = dir.length() || 1;
+    dir.divideScalar(len);
+    ud.beam.quaternion.setFromUnitVectors(this._beamDown, dir);
+    const r = Math.max(1.0, (PUPPETS[sp.active]?.w || 2) * 0.5 * sp.k);
+    ud.beam.scale.set(r, len, r);
+    ud.beam.material.opacity = active ? (possessed ? 0.075 : 0.04) : 0;
+    ud.lampLight.intensity = active ? 2.3 + Math.sin(this.elapsed * 11) * 0.25 + Math.sin(this.elapsed * 23) * 0.12 : 0.25;
+    if (ud.silk) ud.silk.material.emissiveIntensity = active ? 0.95 : 0.12;
+  }
+
+  /** 站在影子上：随影平移、随影缩放；越过画框接缝就换到隔壁那折（影不受框） */
+  _rideShadow(dt) {
+    const d = this.dish;
+    const ok = this.shadowPlay.ride(d, dt, {
+      canEnter: (id) => this.screenSystem.isLeafUnlocked(id, this.theaterWave) && this._isLeafAwake(id),
+      onCross: (wp, nextId) => this._onShadowCross(wp, nextId),
+      // 影寒：影子里没有光，凉得比别处快
+      cool: (step) => {
+        d.temp = Math.max(0, d.temp - 0.9 * step);
+      },
+    });
+    if (ok && this.isInTheater() && d.temp < 10) {
+      d.onShadow = false;
+      this._respawnInTheater('影子里待太久，热菜凉透了！');
+      return true;
+    }
+    if (ok && d.leafId === 'leaf-dengshi') {
+      // 骑着影子从灯边擦过，也点得着（菜是热的）
+      const dl = this.leavesMap['leaf-dengshi'];
+      if (this.stage.dengshiAwake && d.temp >= 38) {
+        for (const fl of dl.fishLanterns) {
+          if (!fl.lit && Math.hypot(d.x - fl.lx, d.y - fl.ly) < 1.9) this._igniteFishLantern(fl, 0);
+        }
+      }
+      this._checkDengshiEye();
+    }
+    // 骑着影子贴着冰面走：冰从菜底下化开
+    if (ok && d.leafId === 'leaf-bianhe') this._checkIceMelt();
+    return ok;
+  }
+
+  /** （旧版：热菜贴着冰面化冰）冰现在只认"春暖"那块匾 */
+  _checkIceMelt() {
+    return;
+    const d = this.dish;
+    const b = this.leavesMap['leaf-bianhe'];
+    if (!b || b.riverThawed || this.stage.melting || d.temp < 45) return;
+    // 钻到桥面底下、拱券外侧（离冰面一臂之内）：热气烘得到冰
+    if (d.y < Math.min(BIANHE.RIVER_Y + 3.0, bianheDeckY(d.x) - 0.35) && Math.abs(d.x) > BIANHE.R_OUT - 0.4) {
+      this.stage.melting = { t: 0, x: d.x };
+      this.cb.onAudio?.('iceCrack');
+    }
+  }
+
+  /** 每帧：两折之间的水、机关坊的轮、灯市的锣、虹桥影子对轮、无字导演 */
+  _updateStageMechanics(dt) {
+    const ss = this.screenSystem;
+    const st = this.stage;
+    const b = this.leavesMap['leaf-bianhe'];
+    const jg = this.leavesMap['leaf-jiguan'];
+    const inPlay = this.isInTheater() || this.state === 'dragon';
+    // —— 水：汴河活了、右手边紧挨着机关坊、两扇之间的合页折了起来（两扇画的边在折缝里接上，机关坊的木渠比河面低，水就往那边去） ——
+    // 合页只有这一处：汴河活了才亮出来；水一通就锁住（不让人一不小心又把河掐断）
+    ss.foldEnabled = Boolean(b?.revived) && inPlay;
+    ss.foldLocked = Boolean(st.waterLinked);
+    const rightId = ss.isPocketed('leaf-bianhe') ? null : ss.neighborOf('leaf-bianhe', 1, this.theaterWave);
+    const hRight = rightId ? ss.hingeBetween('leaf-bianhe', rightId) : -1;
+    const foldedRight = hRight >= 0 && ss.hinges[hRight] && ss.hingeFoldT[hRight] > 0.8;
+    const settled = (() => {
+      const lf = ss.leaves.get('leaf-jiguan');
+      const lb = ss.leaves.get('leaf-bianhe');
+      return lf && lb && !lf.dragging && !lb.dragging && Math.abs(lf.curX - lf.targetX) < 0.5 && Math.abs(lb.curX - lb.targetX) < 0.5;
+    })();
+    const thawed = Boolean(b?.riverThawed);
+    const flowing = inPlay && Boolean(b?.revived) && rightId === 'leaf-jiguan' && foldedRight && settled;
+    st.waterFlowing = flowing && st.riverFlow > 0.55;
+    // 河往哪流：化冻后一直往左淌（拍在左边画框上）；活了、又往右折了，才掉头往右
+    const wantFlow = Boolean(b?.revived) && foldedRight ? 1 : -1;
+    const prevFlow = st.riverFlow;
+    st.riverFlow += (wantFlow - st.riverFlow) * Math.min(1, dt * 1.15);
+    if (thawed && prevFlow < 0 && st.riverFlow >= 0) this._onRiverTurn();
+    st.riverPhase += st.riverFlow * 1.7 * dt;
+    if (b?.waterMat?.uniforms.uPhase) {
+      b.waterMat.uniforms.uPhase.value = st.riverPhase;
+      b.waterMat.uniforms.uFlow.value = st.riverFlow;
+    }
+    if (st.waterFlowing && !st.waterLinked) this._onWaterLinked();
+    this.jiguanWheel.setLinked(st.waterFlowing || (st.waterLinked && this.state === 'finale'));
+    const a = ss.leafToWorld('leaf-bianhe', 11.9, BIANHE.RIVER_Y + 0.05, 0.3, this._v5);
+    const c = ss.leafToWorld('leaf-jiguan', -11.9, WHEEL.inletY - 0.05, 0.3, this._v6);
+    this.aqueduct.update(dt, a, c, flowing && st.riverFlow > 0.2, this.elapsed);
+    // 水拍在画框上溅水花（告诉你"水想往那边去"）；流过折缝时，缝里一直翻白沫、水珠往机关坊那边甩
+    if (inPlay && thawed && !ss.isPocketed('leaf-bianhe')) {
+      if (st.riverFlow < -0.3 && Math.random() < 0.14) {
+        const l = ss.leafToWorld('leaf-bianhe', -11.6, BIANHE.RIVER_Y + 0.25, 0.7, this._v4);
+        this._spawnParticles(l.x + 0.25, l.y, 1, 0xd8f4ff, true, l.z);
+      } else if (st.riverFlow > 0.3 && !flowing && Math.random() < 0.14) {
+        this._spawnParticles(a.x - 0.2, a.y + 0.2, 1, 0xd8f4ff, true, a.z + 0.4);
+      } else if (flowing && st.riverFlow > 0.2) {
+        const mx = (a.x + c.x) / 2;
+        const my = (a.y + c.y) / 2;
+        const mz = Math.max(a.z, c.z) + 0.6;
+        if (Math.random() < 0.45) this._spawnParticles(mx, my + 0.25, 1, 0xeaf9ff, true, mz);
+        if (Math.random() < 0.35) {
+          const dir = Math.sign(c.x - a.x) || 1;
+          this._spawnDrift(mx + (Math.random() - 0.5) * 0.6, my + 0.3, mz, 0xd8f4ff, dir * (1.2 + Math.random() * 1.6), 0.8 + Math.random() * 1.2, 0.7, 0.2);
+        }
+      }
+    }
+    // —— 枢轮：满一壶走一格；每走四格，轮子经天衡带动报时木人敲一回钟（两响）——不用玩家动手 ——
+    if (this.jiguanWheel.update(dt, this.elapsed)) {
+      this.cb.onAudio?.('wheelTick');
+      this.wheelSteps = (this.wheelSteps || 0) + 1;
+      if (this.wheelSteps === 1) this._emitCommentary('wheelTick', '');
+      if (this.wheelSteps % 4 === 0 && !jg.revived) {
+        this._autoChime();
+        if (this.wheelSteps === 4) this._emitCommentary('chimeResonance', '');
+      }
+    }
+    if (this.pendingChime2 > 0) {
+      this.pendingChime2 -= dt;
+      if (this.pendingChime2 <= 0) this._autoChime(true);
+    }
+    // —— 虹桥影子对上缺着的那半圈（靠近了会被"吸"过去：位置、远近都离散成一个对的档） ——
+    const wheelWants = inPlay && st.waterLinked && !this.jiguanWheel.complete && this.shadowPlay.has('bridge');
+    // 机关坊画上那道"打稿线"：缺着的上半圈连着一整座虹桥的轮廓（水一到就显出来——缺的就是它）
+    this.jiguanWheel.setDraft?.(wheelWants, this.shadowPlay.snapped ? 1 : this.archNear || 0);
+    if (wheelWants && this.shadowPlay.active === 'bridge' && !this.shadowPlay.acquiring) {
+      const sp = this.shadowPlay;
+      const info = sp.getPlatform('leaf-jiguan');
+      const m = this.jiguanWheel.matchArch(info, true);
+      const vis = Boolean(info && info.visible);
+      this.archNear = vis ? THREE.MathUtils.clamp(1 - m.d / 6, 0, 1) : 0;
+      this.jiguanWheel.setNear?.(sp.snapped ? 1 : this.archNear);
+      // 《画中世界》式的"档"：桥洞一靠近那半圈，整座桥影就落进那一档——位置、大小一步到位
+      if (vis && !sp.snapped && m.d < 3.2) {
+        sp.engageSnap({ ...this._solveArchPose(), release: 4.6 });
+        this.cb.onAudio?.('puppetSnap');
+        this.cameraShake = Math.max(this.cameraShake, 0.06);
+      } else if (sp.snapped) {
+        // 每帧按灯此刻的位置再校一次（屏风折着时投影面是斜的，灯一挪落点就变）
+        sp.updateSnapPose(this._solveArchPose());
+      }
+      this.archMatchT = sp.snapped && m.ok ? this.archMatchT + dt : 0;
+      if (this.archMatchT > 0.32) this._onWheelComplete();
+    } else {
+      if (this.shadowPlay.snapped) this.shadowPlay.releaseSnap(false);
+      this.jiguanWheel.setNear?.(0);
+      this.archNear = 0;
+      this.archMatchT = 0;
+    }
+    // —— 开市锣 ——
+    this.gong.invite = !st.dengshiAwake && this.shadowPlay.has('figure') ? 1 : 0;
+    this.gong.update(dt, this.elapsed);
+    // —— 无字导演 ——
+    this.stageDirector.update(dt, this.isInTheater() && !this.guidePaused && !this.portalDive);
+    this.grandTheater.setGaze?.(this.stageDirector.gaze);
+  }
+
+  /** 虹桥影子"严丝合缝"落在枢轮上的那一档：桥洞圆心 = 轮心、桥洞半径 = 轮半径（返回影戏台要的影心目标与远近） */
+  _solveArchPose() {
+    const sp = this.shadowPlay;
+    const ss = this.screenSystem;
+    const leaf = ss.leaves.get('leaf-jiguan');
+    const def = PUPPETS.bridge;
+    const swT = WHEEL.R / 0.289;
+    const shT = (swT * def.h) / def.w;
+    const zLocal = -0.22;
+    const L = sp._L;
+    const Q = ss.leafToWorld('leaf-jiguan', WHEEL.cx, WHEEL.cy + 0.48 * shT, zLocal, this._v4);
+    const zPlane = leaf.curZ + zLocal;
+    // 影戏台按"手下那一层"定远近：影心落在 Q；影子宽要正好 swT（屏风折着时按折角补一点）
+    const k = (swT / def.w) * ((L.z - Q.z) / Math.max(0.5, L.z - zPlane));
+    return { x: Q.x, y: Q.y, k };
+  }
+
+  /** 汴河的水第一次流进机关坊：机关坊醒了（可半个轮子还转不动） */
+  _onWaterLinked() {
+    const st = this.stage;
+    st.waterLinked = true;
+    st.jiguanAwake = true;
+    this.cb.onAudio?.('waterLink');
+    this.borderFlash = Math.max(this.borderFlash, 0.6);
+    this.cheerBoost = Math.max(this.cheerBoost, 0.6);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
+    const p = this.screenSystem.leafToWorld('leaf-jiguan', -11.6, WHEEL.inletY, 0.6, new THREE.Vector3());
+    this._spawnParticles(p.x, p.y + 0.3, 22, 0xd8f4ff, true, p.z);
+    this._emitCommentary('waterLink', '汴河的水，顺着画框流进了机关坊。');
+  }
+
+  /** 虹桥的影子补上了枢轮缺着的上半圈：一轮明月，成了一轮水轮 */
+  _onWheelComplete() {
+    const jg = this.leavesMap['leaf-jiguan'];
+    // 咔：影子不偏不倚落在那一档上，桥洞那一弧"长"成轮子的上半圈
+    this.shadowPlay.releaseSnap(false);
+    if (this.shadowPlay.getPlatform('leaf-jiguan')) this.shadowPlay.lockFlash?.('leaf-jiguan');
+    this.jiguanWheel.completeWheel();
+    // 桥把它的"月"给了轮：过一会儿影人自己换回祥云（灯下那片虹桥升回挂架）
+    if (this.shadowPlay.has('cloud')) this.pendingPuppetSwap = { id: 'cloud', t: 1.1 };
+    jg.gearActivated = true;
+    if (jg.gearThreadMat) {
+      jg.gearThreadMat.color.setHex(0xffdf7a);
+      jg.gearThreadMat.emissive.setHex(0xff9b29);
+    }
+    if (jg.gearSealMat) {
+      jg.gearSealMat.color.setHex(0xffe082);
+      jg.gearSealMat.emissive.setHex(0xff9b29);
+      jg.gearSealMat.emissiveIntensity = 1.2;
+    }
+    this._checkJiguanCoreUnlock(jg);
+    this.hitstopTimer = 0.09;
+    this.cameraShake = Math.max(this.cameraShake, 0.32);
+    this.borderFlash = 1.0;
+    this.cheerBoost = 1.0;
+    this.cb.onAudio?.('wheelLock');
+    const p = this.screenSystem.leafToWorld('leaf-jiguan', WHEEL.cx, WHEEL.cy + WHEEL.R * 0.6, 0.8, new THREE.Vector3());
+    this._spawnParticles(p.x, p.y, 26, SONG_PALETTE.gold, false, p.z);
+    this._emitCommentary('wheelLock', '桥洞那一弧，正好补上了水轮的上半圈。');
+  }
+
+  /** 报时：轮子带着木人敲编钟（第二响紧跟第一响，凑成"共振"） */
+  _autoChime(second = false) {
+    const host = this.vessels.find((v) => v.id === 'jiguan-chimes');
+    if (!host) return;
+    const saved = this.actionCooldown;
+    this.actionCooldown = 0;
+    if (!second) host.lastStrikeTime = -10;
+    this._triggerChimeStrike(host);
+    this.actionCooldown = Math.max(saved, 0);
+    if (!second) this.pendingChime2 = 0.36;
+  }
+
+  _onWheelCatch() {
+    this.cb.onAudio?.('bucketCatch');
+    const p = this._getDishWorldPos(this._v5);
+    this._spawnParticles(p.x, p.y, 8, 0xd8f4ff, true, p.z + 0.3);
+  }
+
+  _onWheelDump() {
+    this.cb.onAudio?.('bucketTip');
+    const p = this._getDishWorldPos(this._v5);
+    this._spawnParticles(p.x, p.y, 10, 0xd8f4ff, false, p.z + 0.3);
+  }
+
+  /** 木人影子的槌敲响了灯市的开市锣 */
+  _onGongHit(h) {
+    const first = this.gong.hit(Math.min(1.6, 0.6 + (h.speed || 8) / 14));
+    this.cb.onAudio?.('gongStrike', first ? 1 : 0);
+    this.cameraShake = Math.max(this.cameraShake, first ? 0.4 : 0.18);
+    this.hitstopTimer = Math.max(this.hitstopTimer, first ? 0.08 : 0.03);
+    const p = this.screenSystem.leafToWorld('leaf-dengshi', this.gong.center.x, this.gong.center.y, 0.8, new THREE.Vector3());
+    this._spawnParticles(p.x, p.y, first ? 26 : 10, SONG_PALETTE.gold, false, p.z);
+    if (first && !this.stage.dengshiAwake) {
+      this.stage.dengshiAwake = true;
+      this.borderFlash = 1.0;
+      this.cheerBoost = 1.0;
+      const ds = this.leavesMap['leaf-dengshi'];
+      if (ds?.warmLight) ds.warmLight.intensity = Math.max(ds.warmLight.intensity, 2.4);
+      this._emitCommentary('gongOpen', '咣——开市了！');
+    }
+  }
+
+  /** 从上往下落到影子上：站住 */
+  _tryLandOnShadow() {
+    const d = this.dish;
+    if (d.onShadow || d.launchGrace > 0 || d.leafId === 'outer' || this.shadowLandBlock > 0) return false;
+    const impact = -d.vy;
+    if (!this.shadowPlay.tryLand(d)) return false;
+    d.onWater = false;
+    this.dishSquash = Math.min(this.dishSquash, impact > 6 ? 0.62 : 0.78);
+    this.cb.onAudio?.('shadowLand');
+    if (!this.shadowRideAnnounced) {
+      this.shadowRideAnnounced = true;
+      this._emitCommentary('shadowRide', '热菜踩着一朵影子云站住了！');
+    }
+    return true;
+  }
+
+  /** 把某件影人从画里"剪"下来：从 (leafId, lx, ly) 处揭起一片剪影，飞到灯下 */
+  _cutPuppet(id, leafId, lx, ly, fromW, onDone) {
+    const wp = this.screenSystem.leafToWorld(leafId, lx, ly, 0.6, new THREE.Vector3());
+    this.cb.onAudio?.('puppetCut');
+    this._spawnParticles(wp.x, wp.y, 22, SONG_PALETTE.gold, false, wp.z + 0.4);
+    this.cheerBoost = Math.max(this.cheerBoost, 0.6);
+    this.shadowPlay.playAcquire(id, wp, fromW, () => {
+      this.cb.onAudio?.('puppetHang');
+      const lampWp = this._getVesselWorldPos(this.vessels.find((v) => v.id === 'rig-shadowlamp'), this._v5);
+      this._spawnParticles(lampWp.x, lampWp.y - 2, 16, SONG_PALETTE.gold, true, lampWp.z);
+      onDone?.();
+    });
+  }
+
+  /** 每折救活后剪下的影人 */
+  _cutRewardFor(leafId) {
+    const st = this.stage;
+    if (leafId === 'leaf-bianhe' && !st.bridgeCut) {
+      st.bridgeCut = true;
+      this._cutPuppet('bridge', 'leaf-bianhe', 0, 6.4, 14.0, () => this._emitCommentary('puppetBridge', '虹桥的影子被剪了下来，挂到了灯下。'));
+    } else if (leafId === 'leaf-jiguan' && !st.figureCut) {
+      st.figureCut = true;
+      this._cutPuppet('figure', 'leaf-jiguan', 2.6, 3.4, 2.6, () => this._emitCommentary('puppetFigure', '报时木人的影子也挂到了灯下——它手里有槌。'));
+    } else if (leafId === 'leaf-dengshi' && !st.dragonCut) {
+      st.dragonCut = true;
+      this._cutPuppet('dragon', 'leaf-dengshi', 4.2, 17.6, 7.0);
+    }
+  }
+
+  /** 揭幕后：樊楼墙上的祥云剪下来，影戏灯亮起；影子先落在樊楼里热菜身旁 */
+  _beginCloudCut() {
+    if (this.stage.cloudCut) return;
+    this.stage.cloudCut = true;
+    const p = this.cloudPanel.position;
+    this._cutPuppet('cloud', 'leaf-fanlou', p.x, p.y, PUPPETS.cloud.w * 1.15, () => {
+      // 影子落在热菜左下方一点：看得见、够得着
+      const dw = this._getDishWorldPos(this._v5);
+      this.shadowPlay.setTarget(dw.x - 3.2, dw.y - 2.6);
+      this.shadowPlay.state.sx = dw.x - 3.2;
+      this.shadowPlay.state.sy = dw.y + 4;
+      this._emitCommentary('shadowFirst', '灯在画外，影在画里——影子落进画中，就是一笔浓墨。');
+    });
+    // 墙上只留下一圈淡淡的空白（剪走了）
+    this.cloudPanel.material.opacity = 0.16;
+  }
+
+  // ===========================================================================
+  // 月洞里的那幅画 · 春暖冬寒（第一折 → 第二折）
+  // ===========================================================================
+
+  /** 每帧：月洞里那幅画、两块匾、两边换季 */
+  _updateMoonWindowAndPlaques(dt, camera) {
+    const mw = this.moonWindow;
+    if (!mw) return;
+    const ev = mw.update(dt, camera);
+    if (ev === 'absorbed') this._onDishIntoPainting();
+    else if (ev === 'inserted') this._onPaintingInserted();
+    const pev = this.plaques.update(dt);
+    if (pev === 'swapped') this._onPlaquesSwapped();
+    this._updateSeasons(dt);
+  }
+
+  _resetDishTrail() {
+    if (!this.dishTrail) return;
+    this.dishTrail.count = 0;
+    this.dishTrail.fade = 0;
+    this.dishTrail.mesh.visible = false;
+  }
+
+  /** 热菜缩进了月洞里的画：它其实落进了汴河（那一整扇还收在画里） */
+  _onDishIntoPainting() {
+    const d = this.dish;
+    this.dishAbsorbing = false;
+    this.stage.dishInWindow = true;
+    Object.assign(d, { leafId: 'leaf-bianhe', x: MOON_ARRIVAL.x, y: MOON_ARRIVAL.y, vx: 0, vy: 0, onHostId: null, onShadow: false, shadowU: null, underwater: false, onWater: false, launchGrace: 0 });
+    d.temp = Math.max(d.temp, 90);
+    this.dishMesh.scale.setScalar(1);
+    this._resetDishTrail();
+    this.cheerBoost = Math.max(this.cheerBoost, 0.7);
+    this.borderFlash = Math.max(this.borderFlash, 0.45);
+    this.cb.onAudio?.('moonWindowAlive');
+    this._emitCommentary('moonWindowEnter', '');
+  }
+
+  /** 画撑满了让开的那道缝：汴河真身排进屏风——三扇成了四扇 */
+  _onPaintingInserted() {
+    const ss = this.screenSystem;
+    ss.insertPocketed(this.theaterWave);
+    this.stage.ringPulled = true;
+    this._resetDishTrail();
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
+    this.cameraShake = Math.max(this.cameraShake, 0.32);
+    this.borderFlash = 1.0;
+    this.cheerBoost = 1.0;
+    this.audienceTarget = Math.max(this.audienceTarget, 8);
+    this.cb.onAudio?.('leafInserted');
+    const p = ss.leafToWorld('leaf-bianhe', 0, 11, 2.6, new THREE.Vector3());
+    this._spawnParticles(p.x, p.y, 30, SONG_PALETTE.gold, false, p.z);
+    this.plaques.setLive(true);
+    this._emitCommentary('leafInserted', '');
+    this._syncHud();
+  }
+
+  /** 春暖挂到了汴河、冬寒挂进了樊楼 */
+  _onPlaquesSwapped() {
+    this.stage.plaquesSwapped = true;
+    this.cb.onAudio?.('plaqueSwap');
+    this.cameraShake = Math.max(this.cameraShake, 0.22);
+    this.borderFlash = Math.max(this.borderFlash, 0.75);
+    this.cheerBoost = Math.max(this.cheerBoost, 0.85);
+    this.springThawT = 0.0001;
+    this.springCrack = false;
+    this.fanlouWinter = 0.0001;
+    this._emitCommentary('plaqueSwap', '');
+  }
+
+  /** 一粒会飘的粒子（雪 / 花瓣）：自己给速度与寿命 */
+  _spawnDrift(x, y, z, color, vx, vy, life = 1.6, scale = 0.32) {
+    for (const p of this.particlePool) {
+      if (p.active) continue;
+      p.active = true;
+      p.life = life;
+      p.maxLife = life;
+      p.baseScale = scale;
+      p.vx = vx;
+      p.vy = vy;
+      p.sprite.position.set(x, y, z);
+      p.sprite.material.color.setHex(color);
+      p.sprite.material.opacity = 0.8;
+      p.sprite.visible = true;
+      return true;
+    }
+    return false;
+  }
+
+  /** 换季：汴河从桥心化开、开花；樊楼落一阵小雪 */
+  _updateSeasons(dt) {
+    const ss = this.screenSystem;
+    const b = this.leavesMap['leaf-bianhe'];
+    if (this.springThawT > 0) {
+      this.springThawT += dt;
+      const t = this.springThawT;
+      const r = Math.min(12.5, t * 10);
+      // 冰从桥心（春暖挂着的地方）往两边化开：白汽一路冒过去
+      if (t < 1.6 && Math.random() < 0.85) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const wp = ss.leafToWorld('leaf-bianhe', side * r * (0.6 + Math.random() * 0.4), BIANHE.RIVER_Y + 0.5, 0.9, this._v6);
+        this._spawnParticles(wp.x, wp.y, 1, 0xf4f8ff, true, wp.z);
+      }
+      if (t > 0.2 && !this.springCrack) {
+        this.springCrack = true;
+        this.cb.onAudio?.('iceCrack');
+      }
+      if (t > 0.85 && b && !b.riverThawed) {
+        const boat = this.vessels.find((v) => v.id === 'bianhe-boat');
+        if (boat?.frozen) this._thawSailBoat(boat);
+        else this._onRiverThawed();
+      }
+      // 春：两岸开出花来，花瓣飘几秒
+      if (t > 0.6 && t < 4.2 && Math.random() < 0.5) {
+        const x = (Math.random() < 0.5 ? -9.0 : 8.6) + (Math.random() - 0.5) * 3;
+        const wp = ss.leafToWorld('leaf-bianhe', x, 8.5 + Math.random() * 3, 0.8, this._v6);
+        this._spawnDrift(wp.x, wp.y, wp.z, Math.random() < 0.6 ? 0xf7a7bd : 0xfff1c4, 0.6 + Math.random() * 0.8, -0.6 - Math.random() * 0.6, 2.2, 0.28);
+      }
+      if (b?.warmLight) b.warmLight.intensity += (2.6 - b.warmLight.intensity) * Math.min(1, dt * 1.5);
+      if (t > 4.5) this.springThawT = 0;
+    }
+    if (this.fanlouWinter > 0) {
+      this.fanlouWinter += dt;
+      const t = this.fanlouWinter;
+      // 冬寒挂进了樊楼：三楼里落一阵小雪（樊楼有灶火，雪落一阵就停）
+      if (t < 9 && Math.random() < (t < 2 ? 0.9 : 0.4)) {
+        const wp = ss.leafToWorld('leaf-fanlou', (Math.random() - 0.5) * 22, 21.2, 1.4 + Math.random(), this._v6);
+        this._spawnDrift(wp.x, wp.y, wp.z, 0xffffff, (Math.random() - 0.5) * 0.6, -1.2 - Math.random() * 0.8, 3.2, 0.22);
+      }
+      if (t > 9) this.fanlouWinter = -1;
+    }
+  }
+
+  /** 屏风一折，河掉了个头：往折缝那边流 */
+  _onRiverTurn() {
+    this.cb.onAudio?.('riverTurn');
+    this.borderFlash = Math.max(this.borderFlash, 0.35);
+    const p = this.screenSystem.leafToWorld('leaf-bianhe', 8, BIANHE.RIVER_Y + 0.4, 0.9, new THREE.Vector3());
+    this._spawnParticles(p.x, p.y, 12, 0xd8f4ff, false, p.z);
+    this._emitCommentary('riverTurn', '');
+  }
+
+  /** 东西顺着折缝过到隔壁那折 */
+  _onFoldCross(worldPos) {
+    this.borderFlash = Math.max(this.borderFlash, 0.4);
+    this.cb.onAudio?.('shadowCross');
+    this._spawnParticles(worldPos.x, worldPos.y, 10, SONG_PALETTE.gold, false, worldPos.z + 0.3);
+  }
+
+  _onShadowCross(worldPos, nextLeafId) {
+    this.borderFlash = Math.max(this.borderFlash, 0.5);
+    this.cb.onAudio?.('shadowCross');
+    this._spawnParticles(worldPos.x, worldPos.y, 10, 0xcfd6ff, false, worldPos.z + 0.4);
+    this._emitCommentary('shadowCross', `影子不认画框！一朵影云把热菜捎进了【${this.leavesMap[nextLeafId].title}】！`);
+  }
+
+  // ===========================================================================
+  // 画里画外 · 镜花水月（汴河虹桥）
+  // ===========================================================================
+
+  _updateBianheVisuals(dt) {
+    const b = this.leavesMap['leaf-bianhe'];
+    if (!b) return;
+    const t = this.elapsed;
+    // 冰从热菜底下化开：先冒一阵白汽、咔咔裂几声，再整条河化成水
+    const melt = this.stage?.melting;
+    if (melt) {
+      melt.t += dt;
+      if (Math.random() < 0.6) {
+        const spread = 0.6 + melt.t * 6;
+        const wp = this.screenSystem.leafToWorld('leaf-bianhe', melt.x + (Math.random() - 0.5) * spread, BIANHE.RIVER_Y + 0.55, 0.7, this._v6);
+        this._spawnParticles(wp.x, wp.y, 1, 0xf4f8ff, true, wp.z);
+      }
+      if (melt.t > 0.7) {
+        this.stage.melting = null;
+        const boat = this.vessels.find((v) => v.id === 'bianhe-boat');
+        if (boat?.frozen) this._thawSailBoat(boat);
+        else this._onRiverThawed();
+      }
+    }
+    b.waterMat.uniforms.uTime.value = t;
+    if (b.riverThawed) {
+      b.thawFade = Math.min(1, (b.thawFade || 0) + dt * 0.85);
+      const f = b.thawFade;
+      b.iceMat.opacity = 0.95 * (1 - f);
+      b.iceSheetMesh.visible = f < 0.995;
+      b.waterMat.uniforms.uAlpha.value = f;
+      b.waterTopMat.opacity = 0.3 * f;
+      b.reflectionMat.opacity = 0.9 * f;
+      const ringBase = b.revived ? 0.5 + 0.18 * Math.sin(t * 2.6) : 0.3 + 0.3 * (0.5 + 0.5 * Math.sin(t * 3.4));
+      b.moonRingMat.opacity = f * ringBase + this.moonPulse * 0.55;
+      b.moonDiscMat.opacity = f * (0.07 + 0.04 * Math.sin(t * 1.7)) + this.moonPulse * 0.1;
+      b.waterMat.uniforms.uMoon.value = f * (b.revived ? 0.55 : 1.0);
+    }
+    const boat = this.vessels.find((v) => v.id === 'bianhe-boat');
+    if (boat && b.boatReflection) {
+      b.boatReflection.position.x = boat.lx;
+      b.boatReflection.position.y = boat.ly + (boat.frozen ? 0 : Math.sin(t * 3.0) * 0.08);
+    }
+    if (b.cheerTimer > 0) b.cheerTimer = Math.max(0, b.cheerTimer - dt);
+    for (const w of b.watchers || []) {
+      const hop = b.cheerTimer > 0 ? Math.abs(Math.sin(t * 9 + w.userData.phase)) * 0.38 : 0;
+      w.position.y = w.userData.baseY + hop;
+    }
+    if (this.moonPulse > 0) this.moonPulse = Math.max(0, this.moonPulse - dt * 0.5);
+    const skyMoon = this.moonPulse + (b.revived ? 0.16 + 0.07 * Math.sin(t * 2) : 0);
+    this.grandTheater.setMoonPulse?.(skyMoon);
+    if (this.fanlouMoonGlow) this.fanlouMoonGlow.material.opacity = Math.min(0.85, this.moonPulse * 0.62 + (b.revived && this.isInTheater() ? 0.12 : 0));
+  }
+
+  /**
+   * 汴河虹桥的地形：两岸、冰面 / 水面（打水漂、入水、月引潮汐）、驼峰桥面、石拱。
+   * 入月（桥洞或倒影里的月心）：未救活则"过月"救活；已救活则入水中月、出天上月。
+   * 返回 true 表示本子步已结束。
+   */
+  _updateBianheDish(dt) {
+    const b = this.leavesMap['leaf-bianhe'];
+    const { RIVER_Y, R_IN, R_OUT, DECK_X } = BIANHE;
+    const d = this.dish;
+    const thawed = Boolean(b.riverThawed);
+    const ax = Math.abs(d.x);
+    const deck = bianheDeckY(d.x);
+    const px = this._prevDishX;
+    const py = this._prevDishY;
+    const prevDist = Math.hypot(px, py - RIVER_Y);
+
+    if (!d.onHostId) {
+      const dist = Math.hypot(d.x, d.y - RIVER_Y);
+      const inRing = d.y > RIVER_Y - 0.05 && ax <= R_OUT + 0.2 && dist >= R_IN - 0.3 && d.y < deck - 0.02;
+      const inDeckSlab = ax > R_OUT + 0.2 && ax <= DECK_X && d.y < deck - 0.02 && d.y > deck - 0.5;
+      if (inRing || inDeckSlab) {
+        const prevDeck = bianheDeckY(px);
+        if (prevDist < R_IN - 0.28 && py > RIVER_Y - 0.1) {
+          // 在月心里撞到拱腹：弹回月心
+          const nx = d.x / (dist || 1);
+          const ny = (d.y - RIVER_Y) / (dist || 1);
+          d.x = nx * (R_IN - 0.34);
+          d.y = RIVER_Y + ny * (R_IN - 0.34);
+          const vr = d.vx * nx + d.vy * ny;
+          if (vr > 0) {
+            d.vx -= 1.6 * vr * nx;
+            d.vy -= 1.6 * vr * ny;
+          }
+        } else if (py >= prevDeck - 0.12) {
+          const impact = -d.vy;
+          d.y = deck + 0.22;
+          if (impact > 3.0) this._onDishImpact(impact);
+          d.vy = impact > 8 ? impact * 0.2 : 0;
+          d.vx *= 0.75;
+        } else if (ax > R_OUT + 0.2) {
+          d.y = deck - 0.55;
+          d.vy = -Math.abs(d.vy) * 0.35;
+        } else {
+          const sx = d.x >= 0 ? 1 : -1;
+          d.x = sx * (R_OUT + 0.3);
+          d.vx = sx * Math.abs(d.vx) * 0.4;
+        }
+      } else if (ax <= DECK_X && d.vy <= 0.5 && d.y <= deck + 0.28 && d.y >= deck - 0.05 && py >= bianheDeckY(px) - 0.05) {
+        // 驼峰桥面：站得住，但会顺坡慢慢往下溜
+        const impact = -d.vy;
+        d.y = deck + 0.22;
+        if (impact > 3.0) this._onDishImpact(impact);
+        d.vy = 0;
+        const slope = (bianheDeckY(d.x + 0.05) - bianheDeckY(d.x - 0.05)) / 0.1;
+        d.vx = d.vx * 0.85 - slope * 1.2;
+      }
+    }
+
+    // 桥两头伸出画框，桥下整条河都是水（或冰）；左右画框由通用的接缝逻辑处理
+    if (!thawed) {
+      const iceTop = RIVER_Y + 0.42;
+      if (d.y < iceTop && d.vy <= 0) {
+        const impact = -d.vy;
+        d.y = iceTop;
+        // （冰不再被热菜烘化：桥额上挂的是"冬寒"，得换成"春暖"）
+        if (impact > 3.0) this._onDishImpact(impact);
+        d.vy = impact > 10 ? impact * 0.25 : 0;
+        d.vx *= 0.995;
+      }
+      d.underwater = false;
+    } else if (!d.onHostId) {
+      const surf = RIVER_Y + 0.1;
+      if (!d.underwater) {
+        if (d.y < surf && d.vy < 0) {
+          if (py >= surf - 0.05 && Math.abs(d.vx) > 5.2 && -d.vy < 6.8) {
+            // 打水漂：贴着水皮斜甩出去，碰水即弹
+            d.y = surf;
+            d.vy = Math.abs(d.vy) * 0.55 + 1.6;
+            d.vx *= 0.86;
+            d.temp = Math.max(0, d.temp - 1.5);
+            this.cb.onAudio?.('skip');
+            const wp = this._getDishWorldPos(this._v5);
+            this._spawnParticles(wp.x, wp.y - 0.2, 5, 0xd8f4ff, false, wp.z + 0.3);
+            if (!this.skipHintShown) {
+              this.skipHintShown = true;
+              this._emitCommentary('stoneSkip', '打水漂！热菜贴着水皮跳了几跳！');
+            }
+          } else if (-d.vy > 2.4) {
+            d.underwater = true;
+            d.vy *= 0.35;
+            d.vx *= 0.6;
+            this.cb.onAudio?.('splash');
+            const wp = this._getDishWorldPos(this._v5);
+            this._spawnParticles(wp.x, wp.y, 12, 0xd8f4ff, true, wp.z + 0.4);
+          } else {
+            d.y = surf;
+            d.vy = 0;
+          }
+        } else if (Math.abs(d.y - surf) < 0.16 && Math.abs(d.vy) < 1.2) {
+          // 漂在水面：随波轻荡，满月轻轻牵着它往桥边去
+          d.y = surf;
+          d.vy = 0;
+          d.vx *= 0.985;
+          d.onWater = true;
+          if (!b.revived) {
+            d.vx += (d.x > 0 ? -1 : 1) * 2.4 * dt;
+            // 满月引潮：漂到桥边，就被潮"拽"下水——从倒影里往月心去（不用玩家动手）
+            if (Math.abs(d.x) < R_OUT + 1.7) {
+              d.underwater = true;
+              d.onWater = false;
+              d.vy = -1.6;
+              d.vx = d.x > 0 ? -2.2 : 2.2;
+              this.cb.onAudio?.('splash');
+              const wp = this._getDishWorldPos(this._v5);
+              this._spawnParticles(wp.x, wp.y, 10, 0xd8f4ff, true, wp.z + 0.4);
+            }
+          }
+          // 救活之后：河往右流（折向了机关坊）——菜就顺水漂过折缝
+          else if (this.stage.waterFlowing) d.vx = Math.min(3.4, d.vx + 3.0 * dt);
+          // 河还往左淌：满月轻轻把菜留在月边（不让它漂去撞左边的画框）
+          else d.vx += (THREE.MathUtils.clamp((BIANHE.R_OUT + 1.1 - d.x) * 0.6, -1.4, 1.4) - d.vx) * Math.min(1, dt * 1.6);
+        } else {
+          d.onWater = false;
+        }
+      }
+      if (d.underwater) {
+        const g = d.temp < 45 ? 19.5 : 15.2;
+        // 浮力略大于重力：慢慢往上浮（月还没活时浮得更慢——让潮先把它横着牵进月心）
+        d.vy += (g + (b.revived ? 3.0 : 0.8)) * dt;
+        d.vx *= 1 - Math.min(0.9, 2.4 * dt);
+        d.vy *= 1 - Math.min(0.9, 2.2 * dt);
+        // 月引潮汐：满月把水里的东西往月心牵（潮汐本就是月亮牵出来的）
+        const ddx = -d.x;
+        const ddy = RIVER_Y - d.y;
+        const dm = Math.hypot(ddx, ddy) || 1;
+        if (dm < 8.5) {
+          const a = 14.0 * (1 - dm / 8.5) + 3.0;
+          d.vx += (ddx / dm) * a * dt;
+          d.vy += (ddy / dm) * a * dt * 0.5;
+        }
+        d.temp = Math.max(0, d.temp - 3.2 * dt);
+        if (d.y < 0.2) {
+          d.y = 0.2;
+          d.vy = Math.abs(d.vy) * 0.3;
+        }
+        if (Math.random() < 0.12) {
+          const wp = this._getDishWorldPos(this._v5);
+          this._spawnParticles(wp.x, wp.y + 0.3, 1, 0xd8f4ff, true, wp.z + 0.4);
+        }
+        if (d.y >= RIVER_Y - 0.02 && d.vy > 0) {
+          if (Math.abs(d.x) < R_IN - 0.2) {
+            // 在月心下浮起：交给下面的入月判定
+          } else if (Math.abs(d.x) <= R_OUT + 0.25) {
+            // 在拱脚正下方冒头：顶回水里，并顺着潮势往月心里送
+            d.y = RIVER_Y - 0.1;
+            d.vy = -0.5;
+            d.vx += d.x > 0 ? -2.5 : 2.5;
+          } else {
+            d.underwater = false;
+            d.y = surf;
+            d.vy = 0;
+          }
+        }
+      }
+    }
+
+    if (thawed) {
+      const dist = Math.hypot(d.x, d.y - RIVER_Y);
+      if (dist < R_IN - 0.28) {
+        if (!b.revived) {
+          if (d.temp >= 20) {
+            this._passMoon();
+          } else {
+            d.underwater = false;
+            d.x = -(R_OUT + 1.3);
+            d.y = RIVER_Y + 0.1;
+            d.vx = -1.5;
+            d.vy = 0;
+            this._emitCommentary('moonCold', '菜凉了，月不肯收——先回灶上暖一暖！');
+          }
+          return true;
+        }
+        // 月已经活了：不再是门，只把菜轻轻托回水面（"千江一月"那道跨画的门已拆）
+        if (d.underwater) {
+          d.underwater = false;
+          d.y = RIVER_Y + 0.1;
+          d.vy = 0.8;
+          d.vx = d.x >= 0 ? 1.6 : -1.6;
+          this.moonPulse = Math.max(this.moonPulse, 0.6);
+        }
+      }
+    }
+    return false;
+  }
+
+  /** 过月：热菜从倒影里钻进月心，再从月边浮出水面 —— 这一折活了 */
+  _passMoon() {
+    const d = this.dish;
+    d.underwater = false;
+    d.x = BIANHE.R_OUT + 1.1;
+    d.y = BIANHE.RIVER_Y + 0.1;
+    d.vx = 0.6;
+    d.vy = 0;
+    d.onWater = true;
+    this.moonPortalCooldown = 3.0;
+    const c = this.screenSystem.leafToWorld('leaf-bianhe', 0, BIANHE.RIVER_Y, 1.2, new THREE.Vector3());
+    this._spawnParticles(c.x, c.y, 24, 0xfff1c6, true, c.z);
+    this.cb.onAudio?.('moonPortal');
+    this._reviveLeaf('leaf-bianhe');
+  }
+
+  /** 千江一月：入水中月，出天上月（天幕壁画里那一轮） */
+  _enterMoonPortal() {
+    const d = this.dish;
+    const mw = this.grandTheater.moonWorld;
+    const from = this.screenSystem.leafToWorld('leaf-bianhe', 0, BIANHE.RIVER_Y, 1.2, new THREE.Vector3());
+    this._spawnParticles(from.x, from.y, 16, 0xfff1c6, true, from.z);
+    d.leafId = 'outer';
+    d.x = mw.x - 1.6;
+    d.y = mw.y - 2.4;
+    d.vx = -3.2;
+    d.vy = -0.5;
+    d.onHostId = null;
+    d.onShadow = false;
+    d.underwater = false;
+    this.moonPortalCooldown = 2.6;
+    this.moonPulse = 1.3;
+    this.hitstopTimer = 0.05;
+    this.borderFlash = Math.max(this.borderFlash, 0.8);
+    this.cb.onAudio?.('moonPortal');
+    this._spawnParticles(d.x, d.y, 18, 0xfff1c6, false, 0.6);
+    this._emitCommentary('moonPortal', '一头扎进水中月，竟从天幕的月亮里掉了出来！');
+  }
+
+  // ===========================================================================
+  // 画里画外 · 画龙点睛
+  // ===========================================================================
+
+  _checkDengshiEye() {
+    const leaf = this.leavesMap['leaf-dengshi'];
+    if (!leaf || leaf.eyeDotted || !leaf.goalLocal || this.dish.leafId !== 'leaf-dengshi') return false;
+    const dGoal = Math.hypot(this.dish.x - leaf.goalLocal.lx, this.dish.y - leaf.goalLocal.ly);
+    if (dGoal < leaf.goalLocal.radius) {
+      this._tryDotDragonEye(leaf);
+      return leaf.eyeDotted;
+    }
+    return false;
+  }
+
+  /** 先有气韵、后点睛；点睛之笔，贵轻不贵重 */
+  _tryDotDragonEye(leaf) {
+    if (leaf.eyeDotted || this.state !== 'theater_wave2') return;
+    const d = this.dish;
+    if (!this.stage.dengshiAwake) return;
+    if (leaf.litCount < 8) {
+      if (this.eyeHintTimer <= 0) {
+        this.eyeHintTimer = 3.5;
+        this._emitCommentary('eyeLocked', '龙身还没亮，先点满八盏鱼龙灯给它些气韵！');
+      }
+      if (!d.onShadow) {
+        d.vx = d.x < leaf.goalLocal.lx ? -3.0 : 3.0;
+        d.vy = 3.0;
+      }
+      return;
+    }
+    const speed = Math.hypot(d.vx, d.vy);
+    if (!d.onShadow && !d.onHostId && speed > 7.5) {
+      d.vx = -d.vx * 0.45 + (d.x < leaf.goalLocal.lx ? -1.5 : 1.5);
+      d.vy = Math.abs(d.vy) * 0.35 + 2.0;
+      this.cb.onAudio?.('land');
+      if (this.eyeHintTimer <= 0) {
+        this.eyeHintTimer = 3.5;
+        this._emitCommentary('eyeTooHard', '点睛之笔，贵轻不贵重——慢些，再慢些。');
+      }
+      return;
+    }
+    this._dotDragonEye(leaf);
+  }
+
+  _dotDragonEye(leaf) {
+    leaf.eyeDotted = true;
+    for (const p of leaf.dragonPupils || []) p.visible = true;
+    // 一点睛，龙灯整个醒过来：从冷紫转成金红
+    leaf.dragonMat.color.setHex(0xffc95c);
+    leaf.dragonMat.emissiveIntensity = 1.4;
+    const d = this.dish;
+    d.onShadow = false;
+    d.onHostId = null;
+    d.vx = 0;
+    d.vy = 0;
+    this.hitstopTimer = 0.09;
+    this.cameraShake = 0.5;
+    this.borderFlash = 1.0;
+    this.bulletTime = false;
+    this.charging = false;
+    this._hideTrajectory();
+    this.cb.onAudio?.('eyeDot');
+    this.pendingDragonRoar = 0.38;
+    this._emitCommentary('eyeDotted', '画龙点睛——它要破壁飞去了！');
+    const head = leaf.dragonHead;
+    const lf = this.screenSystem.leaves.get('leaf-dengshi');
+    // 破画而出 / 一头扎回画里：两下大的画框震动与金光
+    this.dragonFlight.onBreakOut = () => {
+      this.cameraShake = Math.max(this.cameraShake, 0.42);
+      this.borderFlash = 1.0;
+      this.cheerBoost = Math.max(this.cheerBoost, 0.9);
+      this.cb.onAudio?.('borderBreak', 3);
+    };
+    this.dragonFlight.onReturn = () => {
+      this.borderFlash = Math.max(this.borderFlash, 0.85);
+      this.cameraShake = Math.max(this.cameraShake, 0.25);
+      this.cb.onAudio?.('moonPortal');
+    };
+    // 舞龙：龙珠在玩家手里——引着它一上一下穿过台前那串彩球圈，龙身就舞成一串"8"字
+    this.dragonFlight.onRing = (i, ok, c) => {
+      if (ok) {
+        this.cb.onAudio?.('danceRing', i);
+        this.cheerBoost = Math.max(this.cheerBoost, 0.85);
+        this.cameraShake = Math.max(this.cameraShake, 0.1);
+        this._spawnParticles(c.x, c.y, 16, SONG_PALETTE.gold, false, c.z);
+      } else {
+        this.cb.onAudio?.('danceMiss', i);
+      }
+    };
+    this.dragonFlight.begin({ leafGroup: lf.leafGroup, headObject: head, interactive: true });
+    head.visible = false;
+    if (leaf.dragonSealMesh) leaf.dragonSealMesh.visible = false;
+    this.state = 'dragon';
+    this.dragonTimer = 0;
+  }
+
+  /** 龙珠：鼠标指哪儿（龙头所在、正对镜头的那张面上），珠就在哪儿；也可以用 WASD 推 */
+  _updateDanceLead(camera) {
+    const df = this.dragonFlight;
+    if (!df.lead?.on) return;
+    const hp = df.head.position;
+    const fwd = this._v4.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    let kx = 0;
+    let ky = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky -= 1;
+    if (kx || ky) {
+      const right = this._v5.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      const up = this._v6.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      df.setLeadTarget(this._v3.copy(hp).addScaledVector(right, kx * 6).addScaledVector(up, ky * 6));
+      return;
+    }
+    if (!this.mouseActive) {
+      df.setLeadTarget(null);
+      return;
+    }
+    const dir = this._v3.set(this.mouseNdc.x, this.mouseNdc.y, 0.5).unproject(camera).sub(camera.position).normalize();
+    const denom = dir.dot(fwd);
+    if (denom < 1e-3) {
+      df.setLeadTarget(null);
+      return;
+    }
+    const tt = this._v5.copy(hp).sub(camera.position).dot(fwd) / denom;
+    df.setLeadTarget(this._v6.copy(camera.position).addScaledVector(dir, tt));
+  }
+
+  _finishDragonFlight() {
+    const leaf = this.leavesMap['leaf-dengshi'];
+    leaf.dragonHead.visible = true;
+    this.dishMesh.visible = true;
+    // 龙归画：画里的龙头灯重新亮起，金光一闪
+    this.borderFlash = Math.max(this.borderFlash, 0.9);
+    this.state = 'theater_wave2';
+    const d = this.dish;
+    d.leafId = 'leaf-dengshi';
+    d.x = leaf.dragonEyeLocal.lx - 1.6;
+    d.y = leaf.dragonEyeLocal.ly + 0.3;
+    d.vx = -1.4;
+    d.vy = 0.8;
+    d.onHostId = null;
+    d.onShadow = false;
+    d.underwater = false;
+    this.dishMesh.scale.setScalar(1);
+    this._reviveLeaf('leaf-dengshi');
+  }
+
+  _updateDengshiVisuals(dt) {
+    const dl = this.leavesMap['leaf-dengshi'];
+    if (!dl) return;
+    const t = this.elapsed;
+    if (this.eyeHintTimer > 0) this.eyeHintTimer -= dt;
+    const kite = this.vessels.find((v) => v.id === 'dengshi-kite');
+    if (kite && dl.kiteString) {
+      const A = dl.kiteAnchor;
+      const dir = this._v6.set(kite.lx - A.x, kite.ly + 0.25 - A.y, -A.z);
+      const len = dir.length() || 1;
+      dl.kiteString.position.copy(A);
+      dl.kiteString.quaternion.setFromUnitVectors(this._upY || (this._upY = new THREE.Vector3(0, 1, 0)), dir.divideScalar(len));
+      dl.kiteString.scale.set(1, len, 1);
+    }
+    if (dl.eyeSocketMat) {
+      const ready = !dl.eyeDotted && dl.litCount >= 8 && this.stage.dengshiAwake;
+      const target = ready ? 0.55 + 0.35 * Math.sin(t * 5) : 0;
+      dl.eyeSocketMat.opacity += (target - dl.eyeSocketMat.opacity) * Math.min(1, dt * 6);
+      dl.eyeSocketRing.rotation.z += dt * 1.5;
+    }
+    if (dl.eyeDotted && dl.dragonHead.visible) {
+      dl.dragonHead.position.y = 17.6 + Math.sin(t * 1.6) * 0.14;
+      dl.dragonHead.rotation.z = Math.sin(t * 1.1) * 0.05;
+    }
+  }
+
+  // ===========================================================================
+  // 画里画外 · 画中人出画 / 重屏
+  // ===========================================================================
+
+  /**
+   * 画中人出画：人挂在屏风自己的坐标系里，先等四扇屏风重排落定，再沿画面法线一步跨出画框，
+   * 跨过画面那一刻荡墨晕、长到台上比例，之后才脱离屏风跳下台基。
+   */
+  _spawnResidentFor(leafId) {
+    const leaf = this.screenSystem.leaves.get(leafId);
+    if (!leaf) return;
+    const ss = this.screenSystem;
+    const LINES = {
+      ferryman: '船家踏着化开的河水，一步跨出了画框！他也要坐到台口看戏。',
+      timekeeper: '报时木人从壁画里走出来，又一脚跨出了画框！',
+      lanternMaker: '灯匠提着鱼灯，从画里一步跨了出来！',
+    };
+    let kind = null;
+    let opts = null;
+    if (leafId === 'leaf-bianhe') {
+      kind = 'ferryman';
+      const b = this.leavesMap['leaf-bianhe'];
+      opts = { painted: b.ferryman || null, walkY: BIANHE.RIVER_Y + 0.12, startLocal: new THREE.Vector3(-6.8, BIANHE.RIVER_Y + 0.5, 0.1) };
+    } else if (leafId === 'leaf-jiguan') {
+      kind = 'timekeeper';
+      opts = { startLocal: new THREE.Vector3(2.6, 0, -1.95), walkY: 0 };
+    } else if (leafId === 'leaf-dengshi') {
+      kind = 'lanternMaker';
+      opts = { startLocal: new THREE.Vector3(-7.4, 0, -1.95), walkY: 0 };
+    }
+    if (!kind) return;
+    this.residents.spawn(kind, {
+      ...opts,
+      leafGroup: leaf.leafGroup,
+      settled: () => {
+        if (Math.abs(ss.assemblyOffsetX - ss.targetAssemblyOffsetX) > 0.08) return false;
+        for (const lf of ss.leaves.values()) {
+          if (Math.abs(lf.curX - lf.targetX) > 0.06 || Math.abs(lf.curZ - lf.targetZ) > 0.06 || Math.abs(lf.curRotY - lf.targetRotY) > 0.01) return false;
+        }
+        return true;
+      },
+      toWorld: (lx, ly, lz, out) => ss.leafToWorld(leafId, lx, ly, lz, out),
+      onCross: () => {
+        this.cb.onAudio?.('residentStep');
+        this.cheerBoost = Math.max(this.cheerBoost, 0.7);
+        this.borderFlash = Math.max(this.borderFlash, 0.35);
+        this._emitCommentary('residentOut', LINES[kind]);
+      },
+    });
+  }
+
+  /** main.js 在终局最后一帧渲染完后把画面拷成贴图交给这里：戏台定格成屏风上的一幅画 */
+  /**
+   * 重屏闭环：以书房镜头此刻的姿态，反推一个"樊楼团扇 → 书房"的相似变换，
+   * 把相机传送到团扇跟前（此刻扇面里看到的就是刚才那间书房，分毫不差），再一路从画里退出来，退回满堂的戏台。
+   */
+  _beginLoopExit(camera) {
+    // 借樊楼三楼那道月洞看回书房（汴河就是从这道月洞里被提出来的）
+    this.moonWindow?.restoreForLoop();
+    const e = this.portals.get('leaf-fanlou');
+    if (!e) {
+      this.loopExit = { t: 0, done: true };
+      return;
+    }
+    const K = 4.0;
+    const DELTA = 0.62;
+    this.shadowPlay.hideTableau();
+    e.disc.updateWorldMatrix(true, false);
+    const C = new THREE.Vector3();
+    const qOut = new THREE.Quaternion();
+    e.disc.matrixWorld.decompose(C, qOut, new THREE.Vector3());
+    const N = new THREE.Vector3(0, 0, 1).applyQuaternion(qOut).normalize();
+    const Ps = camera.position.clone();
+    const qs = camera.quaternion.clone();
+    const dirS = new THREE.Vector3(0, 0, -1).applyQuaternion(qs).normalize();
+    const Pin = Ps.clone().addScaledVector(dirS, DELTA * K);
+    const Fin = new THREE.Matrix4().compose(Pin, qs, new THREE.Vector3(1, 1, 1));
+    const FoutInv = new THREE.Matrix4().compose(C, qOut, new THREE.Vector3(1, 1, 1)).invert();
+    const T = Fin.multiply(new THREE.Matrix4().makeScale(K, K, K)).multiply(FoutInv);
+    this.portals.setOverride('leaf-fanlou', { matrix: T, planePoint: Pin, planeNormal: dirS.clone(), scale: K });
+    if (this.lightPool) this.lightPool.focusPoints = [this.studyFinale.root.position.clone().add(new THREE.Vector3(4, 4, 0))];
+    // 相机传送到扇面跟前，朝向与扇面一致
+    camera.position.copy(C).addScaledVector(N, DELTA);
+    camera.quaternion.copy(qOut);
+    camera.updateMatrixWorld();
+    this.studyFinale.cameraFree = true;
+    e.live = 1;
+    this.loopExit = { t: 0, done: false, C, N, start: camera.position.clone(), look: C.clone() };
+    this.cheerBoost = 1.2;
+    this.audienceTarget = Math.max(this.audienceTarget, 88);
+    this._emitCommentary('dreamLoop', '');
+  }
+
+  _updateLoopExit(dt, camera) {
+    const L = this.loopExit;
+    if (L.done && L.t > 9) return;
+    L.t += dt;
+    const e = this.portals.get('leaf-fanlou');
+    const sm = (x) => {
+      const c = THREE.MathUtils.clamp(x, 0, 1);
+      return c * c * c * (c * (c * 6 - 15) + 10);
+    };
+    // 1) 先沿月洞的法线一路退出（看见洞口、三楼那间屋）；2) 再升起、拉远到满堂戏台
+    const k1 = sm(L.t / 1.8);
+    const back = L.start.clone().addScaledVector(L.N, k1 * 11);
+    const aspectComp = THREE.MathUtils.clamp(1.65 / Math.max(0.88, camera.aspect || 1.6), 1.0, 1.55);
+    const wide = new THREE.Vector3(L.C.x * 0.3, 15.5, 82 * aspectComp);
+    const k2 = sm((L.t - 1.3) / 3.0);
+    camera.position.copy(back).lerp(wide, k2);
+    const look = L.C.clone().lerp(new THREE.Vector3(L.C.x * 0.22, 12, 0), k2);
+    camera.lookAt(look);
+    if (e) e.live = 1 - 0.55 * sm((L.t - 0.4) / 2.0);
+    // 孔明灯继续升、看客继续叫好
+    for (const fl of this.grandTheater.finaleLanterns) {
+      if (!fl.mesh.visible) continue;
+      fl.mesh.position.y += fl.speedY * dt * 0.6;
+      if (fl.mesh.position.y > 46) fl.mesh.position.y = -1;
+      fl.mesh.position.x = fl.baseX + Math.sin(this.elapsed * 1.6 + fl.phase) * 0.9;
+    }
+    this.cheerBoost = Math.max(this.cheerBoost, 0.6);
+    if (!L.done && L.t >= 4.6) L.done = true;
+  }
+
+  /** 拷帧那一刻（同一帧、同一个镜头）量下四个影子在画面里占的那一块：书房屏风上的留白照着它挖 */
+  collectFinaleSlots(camera) {
+    camera.updateMatrixWorld();
+    this.finaleSlots = this.shadowPlay.tableauRects(camera);
+  }
+
+  beginChongping(texture, camera) {
+    this.wantFrameCapture = false;
+    this.state = 'chongping';
+    this.dishMesh.visible = false;
+    this.endedInStudy = true;
+    this.wakeAnnounced = false;
+    // 灯光一步到书房的亮度（定格的画面不受光；等镜头退出来时屋里的光已经稳了，不会"闪"一下）
+    const L = this.worldRefs.lights;
+    L.keyLight.intensity = 0.85;
+    L.ambient.intensity = 0.75;
+    L.fillLight.intensity = 0.3;
+    L.bounceLight.intensity = 0.2;
+    this.studyFinale.begin(texture, camera, this.finaleSlots || null);
+    this.cb.onAudio?.('chongping');
+    this.cb.onChongping?.();
+  }
+
   update(rawDt, camera) {
     this.cameraRef = camera;
     const dt = Math.max(0, Math.min(rawDt, 0.05));
     this.elapsed += dt;
     this.syncLeafVisibility(dt);
+    // 春暖 / 冬寒两块匾：揭幕之后才挂出来（序幕不剧透）
+    if (this.plaques) {
+      const showPlaques = this.theaterWave >= 1;
+      for (const it of Object.values(this.plaques.items)) it.group.visible = showPlaques;
+    }
+    if (this.portalCooldown > 0) this.portalCooldown -= dt;
+    if (!this.portalDive && this.inkLineStrength < 1) this.inkLineStrength = Math.min(1, this.inkLineStrength + dt * 1.5);
+    // 团扇入画已拆（"四折都能直接钻进去，画就没意思了"）；只在终局闭环时借樊楼那一柄扇子一用
+    this.portals.update(dt, {
+      theaterWave: this.theaterWave,
+      inTheater: false,
+      isAwake: (id) => this._isLeafAwake(id),
+      dishLeafId: this.dish.leafId,
+      dishX: this.dish.x,
+      dishY: this.dish.y,
+    });
+    if (this.pendingPortalHint > 0) {
+      this.pendingPortalHint -= dt;
+      if (this.pendingPortalHint <= 0 && !this.portalHintShown && this.isInTheater()) {
+        this.portalHintShown = true;
+        this._emitCommentary('portalHint', '');
+        const pe = this.portals.get('leaf-fanlou');
+        if (pe) pe.ripple = 1;
+      }
+    }
 
     // 背景天灯、水波、导引香雾与 5 种动态衰减反馈
     if (this.worldRefs.skyMat) this.worldRefs.skyMat.uniforms.uTime.value = this.elapsed;
@@ -2239,6 +4065,21 @@ export class GameEngine {
     this.goalBeacon.rotation.z += dt * 1.4;
     this.goalBeacon.scale.setScalar(1 + Math.sin(this.elapsed * 3.5) * 0.08);
     this._updateParticles(dt);
+    if (this.grandTheater.root.visible) this._updateStageMechanics(dt);
+
+    // 画里画外的常驻节拍：月的余晖、迟半拍的钟声与旁白、汴河与灯市的小动静
+    if (this.moonPortalCooldown > 0) this.moonPortalCooldown -= dt;
+    if (this.shadowLandBlock > 0) this.shadowLandBlock -= dt;
+    if (this.pendingMoonChime > 0) {
+      this.pendingMoonChime -= dt;
+      if (this.pendingMoonChime <= 0) this.cb.onAudio?.('moonFull');
+    }
+    if (this.pendingResidentLine > 0) {
+      this.pendingResidentLine -= dt;
+      if (this.pendingResidentLine <= 0) this._emitCommentary('residentOut', '咦？画里的人迈出画框，坐到台口看戏来了！');
+    }
+    this._updateBianheVisuals(dt);
+    this._updateDengshiVisuals(dt);
 
     // 其余三折屏风静态光环动画
     for (const leafId of ['leaf-bianhe', 'leaf-jiguan', 'leaf-dengshi']) {
@@ -2246,7 +4087,7 @@ export class GameEngine {
       if (!leaf) continue;
       if (leaf.goalBeacon) {
         leaf.goalBeacon.rotation.z += dt * 1.2;
-        leaf.goalBeacon.scale.setScalar(1 + Math.sin(this.elapsed * 3.2) * 0.08);
+        leaf.goalBeacon.scale.setScalar((leaf.goalBeacon.userData.baseScale ?? 1) * (1 + Math.sin(this.elapsed * 3.2) * 0.08));
       }
       if (leafId === 'leaf-jiguan' && leaf.ring1) {
         leaf.ring1.rotation.y += dt * (leaf.revived ? 1.5 : 0.45);
@@ -2284,9 +4125,10 @@ export class GameEngine {
       this.grandTheater.setWarmth?.(this.stageWarmth, this.elapsed);
       this.grandTheater.theaterFillLight.intensity = 2.1 + revivedCount * 1.45;
       this._updateTheaterSnowAndWind(dt);
+      this.residents.update(dt, this.elapsed, this.cheerBoost);
     }
 
-    if (this.isInTheater() || this.state === 'finale') {
+    if (this.isInTheater() || this.state === 'finale' || this.state === 'dragon') {
       const tier = this.audienceCount >= 80 ? 3 : this.audienceCount >= 50 ? 2 : this.audienceCount >= 16 ? 1 : 0;
       this.cb.onEnsembleTick?.(dt, tier, true);
     }
@@ -2310,6 +4152,8 @@ export class GameEngine {
       if (p > 0.15 && this.theaterWave === 0) {
         this.theaterWave = 1;
         this.worldRefs.setTheaterGatesOpen?.(true);
+        // 樊楼两侧那对"破框金光门"不要了：画框就是画框
+        if (this.worldRefs.theaterGates) this.worldRefs.theaterGates.visible = false;
         this.screenSystem.syncLayoutTargets(1);
         for (const rig of this.grandTheater.outerRigs) {
           rig.mesh.visible = rig.waveRequired <= 1;
@@ -2340,8 +4184,84 @@ export class GameEngine {
           this.dish.temp = Math.max(92, this.dish.temp);
           this.dish.onHostId = 'lantern-3';
         }
+        // 揭幕后：樊楼墙上那朵祥云被剪下来，挂到影戏灯下——灯亮了；三楼月洞里那幅画挂了出来
+        this.revealCutTimer = 0.9;
+        this.moonWindow.begin();
         this.cb.onTheaterEntered?.();
         this._syncHud();
+      }
+      return;
+    }
+
+    // 画龙点睛：龙拔身出画，绕戏台一周（热菜嵌在龙眼里）
+    if (this.state === 'dragon') {
+      this.dragonTimer += dt;
+      if (this.pendingDragonRoar > 0) {
+        this.pendingDragonRoar -= dt;
+        if (this.pendingDragonRoar <= 0) this.cb.onAudio?.('dragonRoar');
+      }
+      if (this.hitstopTimer > 0) {
+        this.hitstopTimer -= dt;
+      } else {
+        this.dragonFlight.aspectComp = THREE.MathUtils.clamp(1.65 / Math.max(0.88, camera.aspect || 1.6), 1.0, 1.55);
+        this._updateDanceLead(camera);
+        const done = this.dragonFlight.update(dt, this.elapsed);
+        const prog = this.dragonFlight.headProgress;
+        if (!this.snowStopped && prog > 0.3) {
+          this.snowStopped = true;
+          this.cheerBoost = 1.2;
+          this.borderFlash = 0.7;
+          this.cb.onAudio?.('crowdCheer');
+          this._emitCommentary('dragonOut', '龙飞出画来了！屋顶的积雪都化成了金雨！');
+        }
+        if (done) {
+          this._finishDragonFlight();
+          this._syncHud();
+          this._updateCamera(dt, camera);
+          return;
+        }
+      }
+      this.dishMesh.position.copy(this.dragonFlight.eyeWorld);
+      this.dishMesh.scale.setScalar(this.dragonFlight.dishScale);
+      this.dishMesh.rotation.z = 0;
+      this.dishMesh.visible = this.dragonFlight.head.visible;
+      this.screenSystem.update(dt, this.theaterWave, false, this.elapsed, null, -1, 0);
+      this._updateShadowPlay(dt);
+      this._updateCamera(dt, camera);
+      this._syncHud();
+      return;
+    }
+
+    // 重屏：戏台定格成屏风上的画，镜头退出书房；老秀才从青瓷枕上醒来
+    if (this.state === 'chongping' || (this.state === 'ending' && this.endedInStudy)) {
+      const L = this.worldRefs.lights;
+      const k = Math.min(1, dt * 1.6);
+      // 在书房里时灯光收暗；从扇面里退回戏台后，灯光回到满堂的亮
+      const inTheaterAgain = Boolean(this.loopExit);
+      L.keyLight.intensity += ((inTheaterAgain ? 2.2 : 0.85) - L.keyLight.intensity) * k;
+      L.ambient.intensity += ((inTheaterAgain ? 1.15 : 0.75) - L.ambient.intensity) * k;
+      L.fillLight.intensity += ((inTheaterAgain ? 0.55 : 0.3) - L.fillLight.intensity) * k;
+      L.bounceLight.intensity += ((inTheaterAgain ? 0.32 : 0.2) - L.bounceLight.intensity) * k;
+      const done = this.studyFinale.update(dt, camera, this.elapsed);
+      if (this.studyFinale.woke && !this.wakeAnnounced) {
+        this.wakeAnnounced = true;
+        this.cb.onAudio?.('wake');
+        this._emitCommentary('wake', '老秀才从青瓷枕上醒来：……原来是一梦，菜还热着。');
+      }
+      // 重屏闭环：老秀才醒来后镜头继续往后退——书房原来是樊楼三楼墙上那柄团扇里的画
+      if (done && this.state === 'chongping' && !this.loopExit) this._beginLoopExit(camera);
+      if (this.loopExit) {
+        this._updateLoopExit(dt, camera);
+        if (this.loopExit.done && this.state === 'chongping') {
+          this.state = 'ending';
+          this.cb.onFinish?.({
+            temp: Math.round(this.dish.temp),
+            maxCombo: this.maxCombo,
+            audience: Math.round(this.audienceCount),
+            hops: this.hops,
+            elapsed: Math.round(this.elapsed),
+          });
+        }
       }
       return;
     }
@@ -2350,6 +4270,7 @@ export class GameEngine {
       this.finaleTimer += dt;
       const fp = THREE.MathUtils.clamp(this.finaleTimer / 3.8, 0, 1);
       this.screenSystem.update(dt, 2, false, this.elapsed, null, -1, fp);
+      this.shadowPlay.updateTableau(dt, this.elapsed);
       for (const fl of this.grandTheater.finaleLanterns) {
         fl.mesh.position.y += fl.speedY * dt;
         fl.mesh.position.x = fl.baseX + Math.sin(this.elapsed * 1.6 + fl.phase) * 0.9;
@@ -2357,15 +4278,9 @@ export class GameEngine {
       this._syncVisuals(dt);
       this._updateCamera(dt, camera);
       this._syncHud();
-      if (this.finaleTimer >= 3.8) {
-        this.state = 'ending';
-        this.cb.onFinish?.({
-          temp: Math.round(this.dish.temp),
-          maxCombo: this.maxCombo,
-          audience: Math.round(this.audienceCount),
-          hops: this.hops,
-          elapsed: Math.round(this.elapsed),
-        });
+      if (this.finaleTimer >= 4.4 && !this.wantFrameCapture && this.state === 'finale') {
+        // 交给 main.js：本帧渲染完毕后把画面拷成贴图，再调用 beginChongping()
+        this.wantFrameCapture = true;
       }
       return;
     }
@@ -2382,8 +4297,23 @@ export class GameEngine {
       return;
     }
 
+    // 入画：镜头一路钻进团扇，穿过扇面那一刻换到那一折的真实世界
+    if (this.portalDive) {
+      this._syncVisuals(dt);
+      this._updatePortalDive(dt, camera);
+      this._syncHud();
+      return;
+    }
+
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
+      // 顿帧只顿世界，不顿手：拖着的影子 / 画 / 匾照样跟手
+      if (this.isInTheater()) {
+        this._refreshMouseWorld(camera);
+        if (this.dragState) this._updateActiveDrag();
+        this._updateShadowPlay(dt);
+        this._updateMoonWindowAndPlaques(dt, camera);
+      }
       this._updateCamera(dt, camera);
       return;
     }
@@ -2430,19 +4360,22 @@ export class GameEngine {
 
     // 同步一二楼 / 二三楼传菜闸门开合与金绳联动光效
     const pulley1 = this.vessels.find((v) => v.id === 'pulley-1');
-    const pulley2 = this.vessels.find((v) => v.id === 'pulley-2');
     this.hatch12Open =
       this.dish.floor >= 2 || this.isInTheater()
         ? 1
         : pulley1
         ? THREE.MathUtils.clamp((pulley1.ly - 4.0) / 2.6, 0, 1)
         : 0;
-    this.hatch23Open =
-      this.dish.floor >= 3 || this.isInTheater()
-        ? 1
-        : pulley2
-        ? THREE.MathUtils.clamp((pulley2.ly - 11.0) / 2.6, 0, 1)
-        : 0;
+    // 二三楼天井：左墙吊篮摇上去时顶开闸板；醒木大鼓一响，闸板也应声而开，此后常开
+    {
+      const pulley2 = this.vessels.find((v) => v.id === 'pulley-2');
+      const pull23 = pulley2 ? THREE.MathUtils.clamp((pulley2.ly - 11.0) / 2.6, 0, 1) : 0;
+      const want23 = this.dish.floor >= 3 || this.isInTheater() || this.hatch23Latched ? 1 : 0;
+      this._hatch23LatchT = this._hatch23LatchT ?? 0;
+      this._hatch23LatchT += (want23 - this._hatch23LatchT) * Math.min(1, dt * 6);
+      if (Math.abs(want23 - this._hatch23LatchT) < 0.002) this._hatch23LatchT = want23;
+      this.hatch23Open = Math.max(this._hatch23LatchT, pull23);
+    }
     this.worldRefs.setHatchOpen?.(12, this.hatch12Open, this.hatch12Pulse);
     this.worldRefs.setHatchOpen?.(23, this.hatch23Open, this.hatch23Pulse);
 
@@ -2554,11 +4487,17 @@ export class GameEngine {
             this.directorUsed = true;
             this.cb.onDirectorUsed?.();
           }
+          if (host.kind === 'outerShadowLamp' && !this.shadowHintShown) {
+            this.shadowHintShown = true;
+            this._emitCommentary('shadowFirst', '灯在画外，影在画里——影子落进画中，就是一笔浓墨！');
+          }
         }
       }
     }
 
     if (this.isInTheater()) {
+      this._refreshMouseWorld(camera);
+      if (this.dragState) this._updateActiveDrag();
       this._updateTheaterHandleHover();
       this.screenSystem.update(
         dt,
@@ -2569,15 +4508,31 @@ export class GameEngine {
         this.hoveredHingeIdx,
         0
       );
-      if (this.theaterWave === 2 && !this.wave2DrumAwakened) {
-        for (const lockedId of ['leaf-jiguan', 'leaf-dengshi']) {
-          const lf = this.screenSystem.leaves.get(lockedId);
-          if (lf?.frame?.frostVeilMat) {
-            lf.frame.frostVeilMat.opacity = Math.max(lf.frame.frostVeilMat.opacity, 0.44);
-            lf.frame.frostVeil.visible = true;
-          }
+      if (this.revealCutTimer > 0) {
+        this.revealCutTimer -= dt;
+        if (this.revealCutTimer <= 0) this._beginCloudCut();
+      }
+      if (this.pendingFinale > 0) {
+        this.pendingFinale -= dt;
+        if (this.pendingFinale <= 0 && this.state !== 'finale') this._startGrandFinale();
+      }
+      for (const lockedId of ['leaf-jiguan', 'leaf-dengshi']) {
+        if (this._isLeafAwake(lockedId) || !this.screenSystem.isLeafUnlocked(lockedId, this.theaterWave)) continue;
+        const lf = this.screenSystem.leaves.get(lockedId);
+        if (lf?.frame?.frostVeilMat) {
+          lf.frame.frostVeilMat.opacity = Math.max(lf.frame.frostVeilMat.opacity, 0.44);
+          lf.frame.frostVeil.visible = true;
         }
       }
+      if (this.pendingPuppetSwap) {
+        this.pendingPuppetSwap.t -= dt;
+        if (this.pendingPuppetSwap.t <= 0) {
+          if (this.shadowPlay.setActive(this.pendingPuppetSwap.id)) this.cb.onAudio?.('puppetSwap');
+          this.pendingPuppetSwap = null;
+        }
+      }
+      this._updateShadowPlay(dt);
+      this._updateMoonWindowAndPlaques(dt, camera);
     }
 
     this._updateHostControls(simDt);
@@ -2594,8 +4549,9 @@ export class GameEngine {
   /**
    * 序幕时其余三折戏屏严格隐藏（绝不剧透）；揭幕后像卷轴一样自下而上"展开"。
    */
-  syncLeafVisibility(dt) {
+  syncLeafVisibility(dt = 0) {
     if (!this.screenSystem?.leaves) return;
+    if (!Number.isFinite(dt)) dt = 0;
     const want = this.theaterWave >= 1 ? 1 : 0;
     let i = 0;
     for (const [leafId, leaf] of this.screenSystem.leaves) {
@@ -2603,7 +4559,16 @@ export class GameEngine {
         leaf.leafGroup.visible = true;
         continue;
       }
-      if (leaf.unfold === undefined) leaf.unfold = 0;
+      if (this.screenSystem.isPocketed(leafId)) {
+        // 收在月洞画里的那一扇：揭幕后就得"在"（月洞里的画中画要渲染它），不做卷轴展开
+        leaf.unfold = want;
+        leaf.unfoldDelay = 0;
+        leaf.leafGroup.visible = want > 0;
+        if (!leaf.manual) leaf.leafGroup.scale.set(1, 1, 1);
+        continue;
+      }
+      if (leaf.unfold === undefined || !Number.isFinite(leaf.unfold)) leaf.unfold = 0;
+      if (!Number.isFinite(leaf.unfoldDelay)) leaf.unfoldDelay = 0;
       if (dt <= 0) {
         leaf.unfold = want;
       } else if (want > leaf.unfold) {
@@ -2641,19 +4606,20 @@ export class GameEngine {
     const curtain = this.vessels.find((v) => v.id === 'rig-curtain');
     const leakSlotX = this.screenSystem.assemblyOffsetX + (1 - 1.5) * this.screenSystem.span; // 初始 2 号槽上方漏雪
     const curtainBlocks = curtain && Math.abs(curtain.wx - leakSlotX) < 11.5;
-    const isFinale = this.state === 'finale' || this.state === 'ending';
+    const isFinale = this.state === 'finale' || this.state === 'ending' || this.state === 'chongping';
+    const goldRain = this.snowStopped && !isFinale;
 
     for (const sp of this.grandTheater.snowParticles) {
-      sp.y -= (isFinale ? -4.2 : sp.speedY) * dt;
+      sp.y -= (isFinale ? -4.2 : goldRain ? sp.speedY * 0.45 : sp.speedY) * dt;
       if (isFinale) {
         if (sp.y > 32.0) sp.y = 0.5;
       } else {
-        if (sp.y < (curtainBlocks ? 23.0 : 0.2)) sp.y = 30.5;
+        if (sp.y < (curtainBlocks && !goldRain ? 23.0 : 0.2)) sp.y = 30.5;
       }
       const sx = leakSlotX + sp.offsetX + Math.sin(this.elapsed * 1.8 + sp.phase) * 0.8;
       sp.sprite.position.set(sx, sp.y, 1.2);
-      sp.sprite.material.color.setHex(isFinale ? 0xffd269 : 0xd9eeff);
-      sp.sprite.material.opacity = isFinale ? 0.85 : curtainBlocks && sp.y < 24 ? 0.0 : 0.65;
+      sp.sprite.material.color.setHex(isFinale || goldRain ? 0xffd269 : 0xd9eeff);
+      sp.sprite.material.opacity = isFinale ? 0.85 : goldRain ? 0.42 + 0.25 * Math.sin(this.elapsed * 3 + sp.phase) : curtainBlocks && sp.y < 24 ? 0.0 : 0.65;
     }
   }
 
@@ -2684,20 +4650,18 @@ export class GameEngine {
 
       if (this.isInTheater() && simLeafId !== 'outer') {
         if (simX > 11.7) {
-          const s = this.screenSystem.getSlotIndex(simLeafId);
-          const hingeIdx = s;
-          if (s < 3 && this.screenSystem.isSlotUnlocked(s + 1, this.theaterWave) && this.screenSystem.hinges[hingeIdx]) {
-            simLeafId = this.screenSystem.slots[s + 1];
+          const nb = this._foldOpenTo(simLeafId, 1);
+          if (nb) {
+            simLeafId = nb;
             simX = -11.3;
           } else {
             simX = 11.5;
             simVx = -Math.abs(simVx) * 0.55;
           }
         } else if (simX < -11.7) {
-          const s = this.screenSystem.getSlotIndex(simLeafId);
-          const hingeIdx = s - 1;
-          if (s > 0 && this.screenSystem.isSlotUnlocked(s - 1, this.theaterWave) && this.screenSystem.hinges[hingeIdx]) {
-            simLeafId = this.screenSystem.slots[s - 1];
+          const nb = this._foldOpenTo(simLeafId, -1);
+          if (nb) {
+            simLeafId = nb;
             simX = 11.3;
           } else {
             simX = -11.5;
@@ -2785,9 +4749,19 @@ export class GameEngine {
       outerPulley: 24.0,
       outerWarDrum: 0,
       outerBellows: 0,
+      outerShadowLamp: 12.0,
     };
 
-    if (host.isOuterRig) {
+    if (host.isOuterRig && host.kind === 'outerShadowLamp') {
+      // 主签走位：WASD 推影子，Z 往灯那边退（大、虚），X 往画上贴（小、实）
+      host.prevX = host.wx;
+      host.prevY = host.wy;
+      const sp = this.shadowPlay;
+      if (moveX !== 0 || moveY !== 0) sp.nudge(moveX * 14 * dt, moveY * 11 * dt);
+      if (this.keys.has('KeyZ')) sp.adjustDepth(1.6 * dt);
+      if (this.keys.has('KeyX')) sp.adjustDepth(-1.6 * dt);
+      host.tilt += (moveX * -0.12 - host.tilt) * Math.min(1, dt * 8);
+    } else if (host.isOuterRig) {
       host.prevX = host.wx;
       host.prevY = host.wy;
       const spd = speedMap[host.kind] ?? 16;
@@ -2799,6 +4773,12 @@ export class GameEngine {
       }
       if (host.kind === 'outerSpotlight') {
         host.tilt += (moveX * -0.22 - host.tilt) * Math.min(1, dt * 8);
+      }
+      if (host.kind === 'outerShadowLamp') {
+        // W 把影人推近戏屏（影子变小、变高、变锐），S 把影人拉近灯焰（影子变大、变低、变虚）
+        host.shadowY = THREE.MathUtils.clamp(host.shadowY + moveY * 6.5 * dt, SHADOW_LAMP.minShadowY, SHADOW_LAMP.maxShadowY);
+        host.puppetZ = puppetZForShadowY(host.shadowY);
+        host.tilt += (moveX * -0.12 - host.tilt) * Math.min(1, dt * 8);
       }
     } else {
       host.prevX = host.lx;
@@ -2863,7 +4843,8 @@ export class GameEngine {
 
       if (host.kind === 'lantern' || host.kind === 'kiteGlider') {
         const dist = Math.hypot(this.dish.x - host.lx, this.dish.y - (host.ly + 0.6));
-        if (this.dish.leafId === host.leafId && dist < 1.8 && !this.keys.has('KeyS')) {
+        // 刚出手的宽限期内不再把菜吸回来：否则从走马灯 / 风筝上出手的那一帧，热菜就被原地按住，怎么也扔不出去
+        if (this.dish.leafId === host.leafId && dist < 1.8 && !this.keys.has('KeyS') && this.dish.launchGrace <= 0) {
           this.dish.temp = Math.min(100, this.dish.temp + 17 * dt);
           const targetX = host.lx;
           const targetY = host.ly + (host.kind === 'lantern' ? 1.38 : 0.95);
@@ -2986,8 +4967,31 @@ export class GameEngine {
   }
 
   _updateDishPhysics(dt) {
+    if (this.state === 'dragon' || this.state === 'finale') return;
+    if (this.dishAbsorbing) return;
     const heatMul = this._getHeatMomentumFactor();
     if (this.dish.launchGrace > 0) this.dish.launchGrace = Math.max(0, this.dish.launchGrace - dt);
+    this._prevDishX = this.dish.x;
+    this._prevDishY = this.dish.y;
+    // 月洞里那幅画：热菜碰上去就被"收"进画里（扔进去、或者骑着影云送进去都行）
+    if (
+      this.isInTheater() &&
+      this.dish.leafId === 'leaf-fanlou' &&
+      !this.dish.onHostId &&
+      this.moonWindow?.waitingDish &&
+      this.moonWindow.tryAbsorb(this.dish)
+    ) {
+      this.dishAbsorbing = true;
+      this.dish.onShadow = false;
+      this.dish.shadowU = null;
+      this.dish.vx = 0;
+      this.dish.vy = 0;
+      this.charging = false;
+      this._hideTrajectory();
+      return;
+    }
+    // 0) 踩在影子上：随影而行，不受重力
+    if (this.dish.onShadow && this._rideShadow(dt)) return;
 
     // 1) 环境改写（寒月窗 / 鱼龙暖流 / 帷幕保温 / 冰渡寒气）
     const activeSlides = this.dish.leafId !== 'outer' ? this.screenSystem.getLeafSlides(this.dish.leafId) : [];
@@ -3010,12 +5014,16 @@ export class GameEngine {
     if (this.dish.leafId === 'leaf-fanlou' && this.dish.floor === 3) {
       coolRate = fanlouWindZone ? 4.2 : this.coldGustActive && !shieldedByLantern ? 3.8 : 2.0;
     } else if (this.dish.leafId === 'leaf-bianhe' && !this.leavesMap['leaf-bianhe']?.revived) {
-      coolRate = 2.4;
+      coolRate = 0.9;
     }
     if (underCurtain) coolRate *= 0.45;
     if (hasDragonUpdraft) coolRate = -10.0; // 鱼龙暖流反而升温！
 
     this.dish.temp = THREE.MathUtils.clamp(this.dish.temp - coolRate * dt, 0, 100);
+    // 想谜的时候不催：菜在汴河那幅画里（还没活）、或在机关坊的受水壶里，凉到五十几度就不再凉
+    if (this.isInTheater() && ((this.dish.leafId === 'leaf-bianhe' && !this.leavesMap['leaf-bianhe']?.revived) || this.jiguanWheel?.carry)) {
+      this.dish.temp = Math.max(this.dish.temp, 58);
+    }
     if (this.isInTheater() && this.dish.temp < 10) {
       this._respawnInTheater('热菜凉透，重返灶台回温！');
       return;
@@ -3045,7 +5053,7 @@ export class GameEngine {
           this.dish.vy += 17.5 * dt;
           this.dish.temp = Math.min(100, this.dish.temp + 8 * dt);
         }
-        if (!fl.lit && Math.hypot(this.dish.x - fl.lx, this.dish.y - fl.ly) < 1.85 && this.dish.temp >= 38) {
+        if (!fl.lit && this.stage.dengshiAwake && Math.hypot(this.dish.x - fl.lx, this.dish.y - fl.ly) < 1.85 && this.dish.temp >= 38) {
           this._igniteFishLantern(fl, 0);
         }
       }
@@ -3078,45 +5086,38 @@ export class GameEngine {
         this.dish.y = localPos.y;
       }
     } else {
-      // 剧场高空飞出顶框 -> 自动转由大滑轮或剧场高空接管
-      if (this.isInTheater() && this.dish.y > 22.0) {
-        const wp = this._getDishWorldPos(new THREE.Vector3());
-        this.dish.leafId = 'outer';
-        this.dish.x = wp.x;
-        this.dish.y = wp.y;
-      } else if (this.dish.x > 11.65 || this.dish.x < -11.65) {
+      // 画框是封死的：顶框也一样（旧版从顶框飞出去就能随便落进哪一折，画就成了摆设）
+      if (this.isInTheater() && this.dish.y > 21.9) {
+        this.dish.y = 21.9;
+        this.dish.vy = -Math.abs(this.dish.vy) * 0.3;
+        this.borderFlash = Math.max(this.borderFlash, 0.15);
+      }
+      if (this.dish.x > 11.65 || this.dish.x < -11.65) {
         const dir = this.dish.x > 11.65 ? 1 : -1;
-        const slot = this.screenSystem.getSlotIndex(this.dish.leafId);
-        const nextSlot = slot + dir;
-        const hingeIdx = dir > 0 ? slot : slot - 1;
-        const isFolded = hingeIdx >= 0 && hingeIdx < 3 ? this.screenSystem.hinges[hingeIdx] : false;
-        const nextLeafId = this.screenSystem.isSlotUnlocked(nextSlot, this.theaterWave)
-          ? this.screenSystem.slots[nextSlot]
-          : null;
-        const wave2LockedTarget =
-          this.theaterWave === 2 &&
-          !this.wave2DrumAwakened &&
-          (nextLeafId === 'leaf-jiguan' || nextLeafId === 'leaf-dengshi');
+        const nextLeafId = this.isInTheater() ? this.screenSystem.neighborOf(this.dish.leafId, dir, this.theaterWave) : null;
+        const foldNext = nextLeafId ? this._foldOpenTo(this.dish.leafId, dir) : null;
 
-        if (this.isInTheater() && nextLeafId && isFolded && !wave2LockedTarget) {
-          this.dish.leafId = nextLeafId;
-          this.dish.x = dir > 0 ? -11.2 : 11.2;
-          this.dish.vx *= 1.25;
-          this.dish.vy = Math.max(this.dish.vy + 1.8, 4.8);
-          const seamWp = this.screenSystem.leafToWorld(nextLeafId, this.dish.x, this.dish.y, 0.4, new THREE.Vector3());
-          this._onBorderBreak(seamWp, nextLeafId);
+        if (this.isInTheater() && nextLeafId && this._tryWaterCrossing(dir, nextLeafId)) {
+          // 顺水漂进隔壁那折（汴河的水流进了机关坊）
+        } else if (this.isInTheater() && foldNext) {
+          // 合页折起来了：两扇画的边在折缝里挨着，东西顺势就过去了（不加速、不弹）
+          this.dish.leafId = foldNext;
+          this.dish.x = dir > 0 ? -11.3 : 11.3;
+          const seamWp = this.screenSystem.leafToWorld(foldNext, this.dish.x, this.dish.y, 0.4, new THREE.Vector3());
+          this._onFoldCross(seamWp, foldNext);
         } else {
           this.dish.x = dir > 0 ? 11.5 : -11.5;
           this.dish.vx = -Math.abs(this.dish.vx) * 0.55 * dir;
           if (this.isInTheater() && nextLeafId) {
-            if (wave2LockedTarget) {
-              const wardrum = this.vessels.find((v) => v.id === 'rig-wardrum');
-              if (wardrum) wardrum.guidePulseTimer = 2.6;
-            } else if (!isFolded) {
-              this.screenSystem.pulseHinge(hingeIdx);
-              const seamWp = this.screenSystem.leafToWorld(this.dish.leafId, this.dish.x, this.dish.y, 0.4, new THREE.Vector3());
-              this._spawnParticles(seamWp.x, seamWp.y, 8, SONG_PALETTE.gold, false, seamWp.z + 0.3);
+            // 画框挡住了：框上泛一圈金，告诉你"这里是画的边"
+            this.borderFlash = Math.max(this.borderFlash, 0.22);
+            if (!this.frameBlockShown) {
+              this.frameBlockShown = true;
+              this._emitCommentary('frameBlock', '');
             }
+            const seamWp = this.screenSystem.leafToWorld(this.dish.leafId, this.dish.x, this.dish.y, 0.4, new THREE.Vector3());
+            this._spawnParticles(seamWp.x, seamWp.y, 6, SONG_PALETTE.gold, false, seamWp.z + 0.3);
+            this.cb.onAudio?.('frameBump');
           }
         }
       }
@@ -3146,22 +5147,38 @@ export class GameEngine {
       }
     }
 
+    // 画中画：热菜飞进团扇扇面 —— 入画
+    if (this._tryEnterPortal()) return;
+    // 机关坊：顺渠漂进轮底的受水壶，一格一格被送上轮顶
+    if (
+      this.dish.leafId === 'leaf-jiguan' &&
+      this.jiguanWheel.dishStep(this.dish, dt, {
+        onCatch: () => this._onWheelCatch(),
+        onDump: () => this._onWheelDump(),
+      })
+    ) {
+      return;
+    }
+
     // 3) 器物承托、弹珠齿轮与拉洋片浮台碰撞
     const prevOnHostId = this.dish.onHostId;
     this.dish.onHostId = null;
 
     if (this.dish.leafId !== 'outer') {
-      // 拉洋片临时实体（明月浮台 / 青绿松跳板）
+      // 影云落脚（画外投进来的影子，在画里就是实墨）
+      if (!prevOnHostId && this._tryLandOnShadow()) return;
+      // 拉洋片临时实体（明月浮台 / 青绿松跳板；插进汴河虹桥时整体抬到桥面之上）
+      const slideLift = this.dish.leafId === 'leaf-bianhe' ? SLIDE_LIFT_BIANHE : 0;
       if (activeSlides.includes('slide-warm-moon')) {
-        if (Math.abs(this.dish.x) <= 2.1 && this.dish.y >= 8.7 && this.dish.y <= 9.6 && this.dish.vy <= 1.5) {
-          this.dish.y = 9.3;
+        if (Math.abs(this.dish.x) <= 2.1 && this.dish.y >= 8.7 + slideLift && this.dish.y <= 9.6 + slideLift && this.dish.vy <= 1.5) {
+          this.dish.y = 9.3 + slideLift;
           this.dish.vy = 0;
           this.dish.temp = Math.min(100, this.dish.temp + 18 * dt);
         }
       }
       if (activeSlides.includes('slide-pine-screen')) {
-        if (Math.abs(this.dish.x + 1.2) <= 2.4 && this.dish.y >= 8.0 && this.dish.y <= 9.0 && this.dish.vy <= 1.2) {
-          this.dish.y = 8.9;
+        if (Math.abs(this.dish.x + 1.2) <= 2.4 && this.dish.y >= 8.0 + slideLift && this.dish.y <= 9.0 + slideLift && this.dish.vy <= 1.2) {
+          this.dish.y = 8.9 + slideLift;
           this.dish.vy = 13.8 * heatMul;
           this.hitstopTimer = 0.032;
           this.cb.onAudio?.('toss');
@@ -3261,9 +5278,6 @@ export class GameEngine {
           } else {
             if (v.kind === 'sailBoat' && v.frozen && this.dish.temp >= 45 && !this._isSnowBlockingBianhe()) {
               this._thawSailBoat(v);
-            }
-            if (v.kind === 'waterWheel') {
-              this._unlockBianheBridge();
             }
             if (this.dish.vy < -10.8 && v.kind !== 'acrobat' && this.state === 'playing') {
               this.dish.integrity = Math.max(30, this.dish.integrity - 6);
@@ -3416,6 +5430,8 @@ export class GameEngine {
             this.hatch23Pulse = 1.0;
             const p2 = this.vessels.find((v) => v.id === 'pulley-2');
             if (p2) p2.guidePulseTimer = 2.4;
+            const drum2 = this.vessels.find((v) => v.id === 'drum-2');
+            if (drum2) drum2.guidePulseTimer = 2.4;
           }
         }
       }
@@ -3445,9 +5461,11 @@ export class GameEngine {
           this._startPullbackReveal();
         }
       }
+    } else if (this.dish.leafId === 'leaf-bianhe') {
+      if (this._updateBianheDish(dt)) return;
     } else if (this.dish.leafId !== 'outer') {
-      // 其余三折屏风底板
-      const minFloorY = this.dish.leafId === 'leaf-bianhe' ? 1.05 : 0.25;
+      // 机关坊 / 灯市底板
+      const minFloorY = 0.25;
       if (this.dish.y < minFloorY && this.dish.vy < 0) {
         const impact = -this.dish.vy;
         this.dish.y = minFloorY;
@@ -3461,26 +5479,13 @@ export class GameEngine {
       if (leaf && !leaf.revived && leaf.goalLocal) {
         const distGoal = Math.hypot(this.dish.x - leaf.goalLocal.lx, this.dish.y - leaf.goalLocal.ly);
         if (distGoal < leaf.goalLocal.radius && this.dish.temp >= 35) {
-          if (this.dish.leafId === 'leaf-bianhe') {
-            if (leaf.bridgeUnlocked) {
-              this._reviveLeaf('leaf-bianhe');
-            } else {
-              // 冰穹尚未解除，弹向水转翻车并提示水轮光脉冲
-              this.dish.vx = -5.4;
-              this.dish.vy = 4.5;
-              const wheel = this.vessels.find((v) => v.id === 'bianhe-wheel');
-              if (wheel) wheel.guidePulseTimer = 2.6;
-            }
-          } else if (this.dish.leafId === 'leaf-jiguan') {
-            if (this.wave2DrumAwakened && leaf.gearActivated && leaf.chimeActivated) {
+          if (this.dish.leafId === 'leaf-jiguan') {
+            if (this.stage.jiguanAwake && leaf.gearActivated && leaf.chimeActivated) {
               this._reviveLeaf('leaf-jiguan');
             } else {
               this.dish.vx = this.dish.x < 0 ? -4.2 : 4.2;
               this.dish.vy = 3.2;
-              if (!this.wave2DrumAwakened) {
-                const wd = this.vessels.find((v) => v.id === 'rig-wardrum');
-                if (wd) wd.guidePulseTimer = 2.6;
-              } else if (!leaf.chimeActivated) {
+              if (!leaf.chimeActivated) {
                 const ch = this.vessels.find((v) => v.id === 'jiguan-chimes');
                 if (ch) ch.guidePulseTimer = 2.6;
               } else if (!leaf.gearActivated) {
@@ -3489,15 +5494,7 @@ export class GameEngine {
               }
             }
           } else if (this.dish.leafId === 'leaf-dengshi') {
-            if (this.wave2DrumAwakened && leaf.litCount >= 8) {
-              this._reviveLeaf('leaf-dengshi');
-            } else if (!this.wave2DrumAwakened) {
-              const wd = this.vessels.find((v) => v.id === 'rig-wardrum');
-              if (wd) wd.guidePulseTimer = 2.6;
-            } else {
-              const bellows = this.vessels.find((v) => v.id === 'rig-bellows');
-              if (bellows) bellows.guidePulseTimer = 2.6;
-            }
+            this._tryDotDragonEye(leaf);
           }
         }
       }
@@ -3507,15 +5504,8 @@ export class GameEngine {
     if (this.dish.leafId !== 'outer') {
       if (!this.dish.onHostId && Math.abs(this.dish.vy) < 2.0 && Math.abs(this.dish.x) > 10.25) {
         const dirWall = this.dish.x > 0 ? 1 : -1;
-        const slot = this.screenSystem.getSlotIndex(this.dish.leafId);
-        const hingeIdx = dirWall > 0 ? slot : slot - 1;
-        const borderOpen =
-          this.isInTheater() &&
-          this.screenSystem.isSlotUnlocked(slot + dirWall, this.theaterWave) &&
-          hingeIdx >= 0 &&
-          hingeIdx < 3 &&
-          this.screenSystem.hinges[hingeIdx];
-        if (!borderOpen) {
+        const borderOpen = Boolean(this._foldOpenTo(this.dish.leafId, dirWall));
+        if (!borderOpen && !this.dish.onWater) {
           this.dish.vx += -dirWall * 5.8 * dt;
         }
       }
@@ -3534,6 +5524,152 @@ export class GameEngine {
         this.dish.stuckTimer = 0;
       }
     }
+  }
+
+  // ===========================================================================
+  // 画中画 · 入画
+  // ===========================================================================
+
+  /** 热菜所在这一折里，若墙上那柄团扇正通往 leafId 且醒着，就返回它 */
+  _portalTowards(leafId) {
+    const e = this.portals?.get(this.dish.leafId);
+    if (!e || !e.awake || e.destId !== leafId || e.reveal < 0.85) return null;
+    return e;
+  }
+
+  _tryEnterPortal() {
+    // 团扇入画已拆：樊楼月洞里那幅画由 MoonWindow 接管（扔进去就收、拎金环提出来）
+    if (this.portals) return false;
+    if (!this.portals?.enabled || this.portalDive || this.portalCooldown > 0 || !this.isInTheater()) return false;
+    const d = this.dish;
+    if (d.leafId === 'outer' || d.onShadow || d.onHostId || d.underwater) return false;
+    const e = this.portals.get(d.leafId);
+    if (!e || !e.shown || e.reveal < 0.85 || !e.destId) return false;
+    const dist = Math.hypot(d.x - e.spot.x, d.y - e.spot.y);
+    // 整个扇面（连同内圈金线）都算数：团扇是大目标，擦边也该进得去
+    if (dist > e.spot.r * 1.05) return false;
+    if (!e.awake) {
+      // 目标那一折还睡着：扇面结着霜，弹回来
+      const nx = (d.x - e.spot.x) / (dist || 1);
+      const ny = (d.y - e.spot.y) / (dist || 1);
+      d.vx = nx * 4.5 + (d.vx > 0 ? -1 : 1) * 1.5;
+      d.vy = Math.max(2.5, ny * 4.5);
+      this.portalCooldown = 0.6;
+      e.ripple = 1;
+      this.cb.onAudio?.('land');
+      this._emitCommentary('portalFrost', '');
+      return false;
+    }
+    this._startPortalDive(e);
+    return true;
+  }
+
+  _startPortalDive(e) {
+    const d = this.dish;
+    const cam = this.cameraRef;
+    const fwd = this._v3.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    this.portalDive = {
+      e,
+      t: 0,
+      fromPos: cam.position.clone(),
+      fromLook: cam.position.clone().addScaledVector(fwd, 40),
+      arrival: this.portals.arrivalFor(e, d.x, d.y),
+      vIn: { x: d.vx, y: d.vy },
+      dishFrom: this._getDishWorldPos(new THREE.Vector3()),
+      dishMoved: false,
+    };
+    e.diving = true;
+    if (this.dragState) this._finishActiveDrag();
+    this.charging = false;
+    this.rightMouseCharging = false;
+    this.bulletTime = false;
+    this.timeScale = 1;
+    this._hideTrajectory();
+    this.hitstopTimer = 0;
+    this.borderFlash = Math.max(this.borderFlash, 0.55);
+    this.cb.onAudio?.('moonPortal');
+    this._emitCommentary('portalEnter', '');
+  }
+
+  _updatePortalDive(dt, camera) {
+    const pd = this.portalDive;
+    const e = pd.e;
+    const d = this.dish;
+    pd.t += dt;
+    const C = this.portals.worldCenter(e, this._v1);
+    const N = this.portals.worldNormal(e, this._v2);
+    // 热菜先缩进扇面，然后真的搬到那一折的落点：扇面里那个小小的世界里，能看见那颗小小的热菜
+    if (!pd.dishMoved) {
+      const k = Math.min(1, pd.t / 0.3);
+      this.dishMesh.position.lerpVectors(pd.dishFrom, C, k * k);
+      this.dishMesh.scale.setScalar(Math.max(0.04, 1 - k));
+      if (k >= 1) {
+        pd.dishMoved = true;
+        d.leafId = pd.arrival.leafId;
+        d.x = pd.arrival.x;
+        d.y = pd.arrival.y;
+        d.vx = 0;
+        d.vy = 0;
+        d.onHostId = null;
+        d.onShadow = false;
+        d.underwater = false;
+        if (d.leafId === 'leaf-fanlou') d.floor = 3;
+      }
+    }
+    const fovR = THREE.MathUtils.degToRad(camera.fov);
+    const D0 = (e.spot.r / Math.tan(fovR / 2)) * 1.3;
+    const T_ALIGN = 0.45;
+    const T_DIVE = 0.75;
+    const approach = this._v3.copy(C).addScaledVector(N, D0);
+    if (pd.t < T_ALIGN) {
+      const k0 = pd.t / T_ALIGN;
+      const k = k0 * k0 * (3 - 2 * k0);
+      camera.position.lerpVectors(pd.fromPos, approach, k);
+      camera.lookAt(this._v4.copy(pd.fromLook).lerp(C, Math.min(1, k * 1.4)));
+      e.live = 0;
+    } else {
+      const k = Math.min(1, (pd.t - T_ALIGN) / T_DIVE);
+      const ease = k * k * (1.6 - 0.6 * k);
+      camera.position.copy(C).addScaledVector(N, THREE.MathUtils.lerp(D0, 0.62, ease));
+      camera.lookAt(C);
+      e.live = THREE.MathUtils.smoothstep(k, 0.3, 0.95);
+      this.inkLineStrength = 1 - 0.8 * THREE.MathUtils.smoothstep(k, 0.55, 1.0);
+      if (k >= 1) this._finishPortalDive(camera);
+    }
+  }
+
+  _finishPortalDive(camera) {
+    const pd = this.portalDive;
+    const e = pd.e;
+    // 相机穿过扇面：按同一个相似变换搬进那一折的真实世界（画面无缝衔接）
+    this.portals.teleportPose(e, camera.position, camera.quaternion);
+    camera.updateMatrixWorld();
+    const fwd = this._v3.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    this._lookHold = { point: camera.position.clone().addScaledVector(fwd, 24), t: 0, dur: 1.0 };
+    this.camVel.x = 0;
+    this.camVel.y = 0;
+    this.camVel.z = 0;
+    e.diving = false;
+    e.live = 0;
+    const d = this.dish;
+    d.vx = THREE.MathUtils.clamp(pd.vIn.x * 0.4, -5, 5);
+    d.vy = Math.max(4.0, pd.vIn.y * 0.25 + 4.5);
+    d.launchGrace = 0.22;
+    d.temp = Math.min(100, d.temp + 8);
+    this.portalDive = null;
+    this.portalCooldown = 1.5;
+    this.inkLineStrength = 0.2;
+    this.borderFlash = Math.max(this.borderFlash, 0.75);
+    this.cameraShake = Math.max(this.cameraShake, 0.14);
+    this.cheerBoost = Math.max(this.cheerBoost, 0.5);
+    this.borderCombo += 1;
+    this.borderComboTimer = 4.2;
+    this.maxCombo = Math.max(this.maxCombo, this.borderCombo);
+    this.cb.onComboChange?.(this.borderCombo);
+    this.cb.onAudio?.('borderBreak', this.borderCombo);
+    const wp = this._getDishWorldPos(new THREE.Vector3());
+    this._spawnParticles(wp.x, wp.y, 18, 0xfff1c6, true, wp.z + 0.4);
+    this._emitCommentary('portalArrive', '');
   }
 
   _onBorderBreak(worldPos, nextLeafId) {
@@ -3641,7 +5777,9 @@ export class GameEngine {
 
     if (this.isInteractivePlay() && Math.random() < (this.dish.temp / 100) * 0.42) {
       const wp = this._getDishWorldPos(this._v1);
-      this._spawnParticles(wp.x, wp.y + 0.5, 1, 0xfff6e5, true, wp.z + 0.25);
+      // 热气指路：白汽往"下一件该做的事"那边飘
+      const sb = this.isInTheater() ? this.steamBias : null;
+      this._spawnParticles(wp.x, wp.y + 0.5, 1, 0xfff6e5, true, wp.z + 0.25, sb ? sb.x : 0, 0);
     }
   }
 
@@ -3691,7 +5829,13 @@ export class GameEngine {
       if (activeStepIdx < 0) activeStepIdx = 2;
 
       if (activeStepIdx === 0) {
-        this.screenSystem.hingeMedallions[adjacentHinge].group.getWorldPosition(targetWorldPos);
+        // 过到汴河：首选樊楼墙上那柄团扇（入画），扇子没亮时才指合页
+        const fanPortal = this.portals?.get('leaf-fanlou');
+        if (fanPortal && fanPortal.awake && fanPortal.destId === 'leaf-bianhe' && this.dish.leafId === 'leaf-fanlou') {
+          this.portals.worldCenter(fanPortal, targetWorldPos);
+        } else {
+          this.screenSystem.hingeMedallions[adjacentHinge].group.getWorldPosition(targetWorldPos);
+        }
       } else if (activeStepIdx === 1) {
         if (this._isSnowBlockingBianhe()) {
           const curtain = this.vessels.find((v) => v.id === 'rig-curtain');
@@ -3704,12 +5848,9 @@ export class GameEngine {
           dragTargetWorldX = boatWp.x;
         }
       } else {
-        if (!bianhe?.bridgeUnlocked) {
-          const wheel = this.vessels.find((v) => v.id === 'bianhe-wheel');
-          this._getVesselWorldPos(wheel, targetWorldPos);
-        } else {
-          this.screenSystem.leafToWorld('leaf-bianhe', 7.6, 10.25, 0.5, targetWorldPos);
-        }
+        // 入月：从拱脚外侧入水（倒影一侧），潮汐把菜牵进月心
+        const side = this.dish.leafId === 'leaf-bianhe' && this.dish.x > 0 ? 1 : -1;
+        this.screenSystem.leafToWorld('leaf-bianhe', side * (BIANHE.R_OUT + 0.9), BIANHE.RIVER_Y + 0.6, 0.6, targetWorldPos);
       }
       return { theaterId, steps, activeStepIdx, targetWorldPos, dragTargetWorldX };
     }
@@ -3728,7 +5869,10 @@ export class GameEngine {
         this._getVesselWorldPos(wd, targetWorldPos);
         targetWorldPos.y += 2.2;
       } else if (activeStepIdx === 1) {
-        if (this.dish.leafId !== 'leaf-jiguan') {
+        const viaFan = this._portalTowards('leaf-jiguan');
+        if (this.dish.leafId !== 'leaf-jiguan' && viaFan) {
+          this.portals.worldCenter(viaFan, targetWorldPos);
+        } else if (this.dish.leafId !== 'leaf-jiguan') {
           const slot = this.screenSystem.getSlotIndex('leaf-jiguan');
           const hIdx = Math.max(0, Math.min(2, slot > 0 ? slot - 1 : 0));
           if (!this.screenSystem.hinges[hIdx]) {
@@ -3772,22 +5916,33 @@ export class GameEngine {
         this._getVesselWorldPos(bel, targetWorldPos);
       }
     } else if (activeStepIdx === 1) {
-      const mortar = this.vessels.find((v) => v.id === 'dengshi-mortar');
-      this._getVesselWorldPos(mortar, targetWorldPos);
-    } else {
-      if (this.dish.leafId === 'leaf-dengshi' && this.dish.y < 14.0 && this.dish.onHostId !== 'dengshi-kite') {
-        const kite = this.vessels.find((v) => v.id === 'dengshi-kite');
-        this._getVesselWorldPos(kite, targetWorldPos);
+      const viaFan = this._portalTowards('leaf-dengshi');
+      if (this.dish.leafId !== 'leaf-dengshi' && viaFan) {
+        this.portals.worldCenter(viaFan, targetWorldPos);
       } else {
-        this.screenSystem.leafToWorld('leaf-dengshi', 4.2, 17.6, 0.5, targetWorldPos);
+        const mortar = this.vessels.find((v) => v.id === 'dengshi-mortar');
+        this._getVesselWorldPos(mortar, targetWorldPos);
+      }
+    } else {
+      // 点睛：风筝线够不着龙睛——借画外影戏灯的影云把菜轻轻托上去
+      const lamp = this.vessels.find((v) => v.id === 'rig-shadowlamp');
+      const eye = dengshi?.dragonEyeLocal;
+      if (lamp && !this.dish.onShadow && this.currentHostId !== lamp.id) {
+        this._getVesselWorldPos(lamp, targetWorldPos);
+        targetWorldPos.y -= 2.2;
+      } else if (eye) {
+        this.screenSystem.leafToWorld('leaf-dengshi', eye.lx, eye.ly, 0.6, targetWorldPos);
       }
     }
     return { theaterId, steps, activeStepIdx, targetWorldPos, dragTargetWorldX };
   }
 
   _syncVisuals(dt) {
+    if (this.state === 'dragon') return;
     const dishWp = this._getDishWorldPos(this._v1);
-    this.dishMesh.position.copy(dishWp);
+    // 热菜正缩进月洞的画里：位置 / 大小由月洞那一下接管
+    const absorbing = this.dishAbsorbing;
+    if (!absorbing) this.dishMesh.position.copy(dishWp);
     this.dishMesh.rotation.z = THREE.MathUtils.clamp(-this.dish.vx * 0.04, -0.35, 0.35);
     // 弹性回正（欠阻尼一点点，像黏土一样"啵"地弹回）
     this.dishSquashVel = (this.dishSquashVel || 0) + (1.0 - this.dishSquash) * 260 * dt;
@@ -3796,8 +5951,12 @@ export class GameEngine {
     const airStretch = !this.dish.onHostId ? Math.min(0.16, Math.abs(this.dish.vy) * 0.011) : 0;
     const sqY = Math.max(0.5, this.dishSquash * (1 + airStretch));
     const invSq = 1 / Math.sqrt(sqY);
-    this.dishMesh.scale.set(invSq, sqY, invSq);
-    this._updateDishTrail(dt, dishWp);
+    // 菜跟着那座楼一起被从画里拎出来：楼多大，菜就多大
+    const hostLeaf = this.screenSystem.leaves.get(this.dish.leafId);
+    const houseScale = hostLeaf?.manual ? hostLeaf.leafGroup.scale.x : 1;
+    if (!absorbing) this.dishMesh.scale.set(invSq * houseScale, sqY * houseScale, invSq * houseScale);
+    if (!absorbing && houseScale === 1) this._updateDishTrail(dt, dishWp);
+    else if (houseScale !== 1) this._resetDishTrail?.();
 
     const heatNorm = this.dish.temp / 100;
     this.dishMesh.userData.glowLight.intensity = 0.45 + heatNorm * 2.4;
@@ -3814,7 +5973,7 @@ export class GameEngine {
 
     // 剧场 3D 动态路标与面包屑轨迹（按当前剧场逐步指明目标）
     const guidance = this._computeActiveTheaterStep();
-    if (guidance && this.waypointGroup) {
+    if (guidance && this.waypointGroup && this.legacyWaypoints) {
       const { targetWorldPos, dragTargetWorldX } = guidance;
       const wg = this.waypointGroup;
       wg.group.visible = true;
@@ -4028,11 +6187,19 @@ export class GameEngine {
   }
 
   _updateCamera(dt, camera) {
+    // 调试截图用：外部指定机位（不在游玩路径上）
+    if (this.qaCam) {
+      camera.position.lerp(this.qaCam.pos, Math.min(1, dt * 6));
+      camera.lookAt(this.qaCam.look);
+      return;
+    }
+    if (this.state === 'chongping' || (this.state === 'ending' && this.endedInStudy)) return;
     let targetX = 0;
     let targetY = 10.2;
     let targetZ = 24.5;
     let lookX = null;
     let lookY = null;
+    let lookZ = 0;
     const aspectComp = THREE.MathUtils.clamp(1.65 / Math.max(0.88, camera.aspect || 1.6), 1.0, 1.55);
 
     if (this.state === 'intro') {
@@ -4082,36 +6249,54 @@ export class GameEngine {
       }
       lookX = targetX * 0.5;
       lookY = 11.2;
-    } else if (this.state === 'theater_wave1') {
+    } else if (this.state === 'theater_wave1' || this.state === 'theater_wave2') {
+      const ss = this.screenSystem;
+      const fourWide = !ss.compact;
       const host = this.getCurrentHost();
+      const mw = this.moonWindow;
       const dishWp = this._getDishWorldPos(new THREE.Vector3());
       const hostWp = this._getVesselWorldPos(host, new THREE.Vector3());
-      if (this.bulletTime || host.isOuterRig || this.dragState) {
+      const wideZ = (fourWide ? 82.0 : 64.0) * aspectComp;
+      const dishInPocket = ss.isPocketed(this.dish.leafId);
+      if (mw && (mw.state === 'inside' || mw.state === 'zoom' || mw.state === 'entering') && !this.dragState && !host.isOuterRig && !this.bulletTime) {
+        // 月洞里那座楼等着人去拎：镜头凑近三楼那道月洞（看得清画里那枚金提手）
+        const c = mw.worldCenter(this._v3);
+        targetX = c.x;
+        targetY = c.y - 0.5;
+        targetZ = c.z + 19.0 * aspectComp;
+        lookX = c.x;
+        lookY = c.y - 0.3;
+      } else if (mw?.waitingDish && this.dish.leafId === 'leaf-fanlou' && !this.dragState && !host.isOuterRig && !this.bulletTime) {
+        // 菜还在樊楼、月洞里那幅画等着它：镜头凑近三楼，看得清那幅画
+        const c = mw.worldCenter(this._v3);
+        targetX = c.x * 0.5 + dishWp.x * 0.5 + 1.0;
+        targetY = 16.4;
+        targetZ = 31.0 * aspectComp;
+        lookX = targetX - 0.6;
+        lookY = 15.8;
+      } else if (this.bulletTime || host.isOuterRig || this.dragState || dishInPocket || this.dishAbsorbing || (this.plaques?.live && !this.stage.plaquesSwapped)) {
         targetX = 0;
-        targetY = 12.2;
-        targetZ = 58.5 * aspectComp;
+        targetY = fourWide ? 12.0 : 12.2;
+        targetZ = wideZ;
+        lookX = 0;
+        lookY = 10.6;
       } else {
-        targetX = THREE.MathUtils.clamp((dishWp.x * 0.55 + hostWp.x * 0.45) * 0.45, -10.5, 10.5);
-        targetY = THREE.MathUtils.clamp(dishWp.y * 0.4 + 7.5, 10.0, 15.5);
-        targetZ = 47.0 * aspectComp;
-      }
-      lookX = targetX * 0.55;
-      lookY = 10.6;
-    } else if (this.state === 'theater_wave2') {
-      const host = this.getCurrentHost();
-      const dishWp = this._getDishWorldPos(new THREE.Vector3());
-      const hostWp = this._getVesselWorldPos(host, new THREE.Vector3());
-      if (this.bulletTime || host.isOuterRig || this.dragState) {
-        targetX = 0;
-        targetY = 12.0;
-        targetZ = 82.0 * aspectComp;
-      } else {
-        targetX = THREE.MathUtils.clamp((dishWp.x * 0.55 + hostWp.x * 0.45) * 0.55, -24.0, 24.0);
+        const span = fourWide ? 24.0 : 14.0;
+        targetX = THREE.MathUtils.clamp((dishWp.x * 0.55 + hostWp.x * 0.45) * 0.55, -span, span);
         targetY = THREE.MathUtils.clamp(dishWp.y * 0.35 + 8.5, 10.2, 16.0);
-        targetZ = 61.0 * aspectComp;
+        targetZ = (fourWide ? 61.0 : 50.0) * aspectComp;
+        lookX = targetX * 0.65;
+        lookY = 10.6;
       }
-      lookX = targetX * 0.65;
-      lookY = 10.6;
+    } else if (this.state === 'dragon') {
+      // 飞龙的运镜由飞龙自己给：出画近景 → 拉高拉远看它绕台一圈 → 推回画前
+      const df = this.dragonFlight;
+      targetX = df.camPos.x;
+      targetY = df.camPos.y;
+      targetZ = df.camPos.z;
+      lookX = df.camLook.x;
+      lookY = df.camLook.y;
+      lookZ = df.camLook.z;
     } else if (this.state === 'finale' || this.state === 'ending') {
       targetX = Math.sin(this.elapsed * 0.25) * 4.5;
       targetY = 12.8;
@@ -4125,6 +6310,31 @@ export class GameEngine {
       targetZ = 41.5 * aspectComp;
       lookX = targetX * 0.6 + 2.2;
       lookY = 12.2;
+    }
+
+    // 画中人跨出画框的那几秒：镜头轻轻偏过去、推近一点，让"出画"这一下看得见（玩家正在蓄力 / 拖拽时不抢镜）
+    const rf = this.residents?.focus;
+    if (rf && rf.weight > 0 && this.isInTheater() && !this.charging && !this.dragState && !this.bulletTime) {
+      const w = rf.weight * 0.55;
+      targetX += (THREE.MathUtils.clamp(rf.pos.x * 0.85, -42, 42) - targetX) * w;
+      targetY += (THREE.MathUtils.clamp(rf.pos.y + 6.5, 8, 18) - targetY) * w * 0.5;
+      targetZ -= targetZ * 0.26 * w;
+      if (lookX !== null) lookX += (rf.pos.x - lookX) * w;
+      if (lookY !== null) lookY += (THREE.MathUtils.clamp(rf.pos.y + 2.0, 4, 16) - lookY) * w * 0.6;
+    }
+
+    // 月洞推镜：热菜掉进画里那一下，镜头推近看个清楚（推完自己退回来）
+    const mwc = this.moonWindow?.cam;
+    if (mwc && mwc.w > 0.001 && this.isInTheater()) {
+      const w = mwc.w;
+      targetX += (mwc.pos.x - targetX) * w;
+      targetY += (mwc.pos.y - targetY) * w;
+      targetZ += (mwc.pos.z - targetZ) * w;
+      const lx0 = lookX ?? targetX;
+      const ly0 = lookY ?? targetY;
+      lookX = lx0 + (mwc.look.x - lx0) * w;
+      lookY = ly0 + (mwc.look.y - ly0) * w;
+      lookZ += (mwc.look.z - lookZ) * w;
     }
 
     if ((this.state === 'playing' || this.isInTheater()) && dt > 0) {
@@ -4159,9 +6369,36 @@ export class GameEngine {
       this.cameraShake *= Math.exp(-dt * 8.5);
     }
 
-    const lx = (lookX !== null ? lookX : camera.position.x * 0.75) + shakeX;
-    const ly = (lookY !== null ? lookY : camera.position.y - 0.5) + shakeY;
-    camera.lookAt(lx, ly, 0);
+    let lx = lookX !== null ? lookX : camera.position.x * 0.75;
+    let ly = lookY !== null ? lookY : camera.position.y - 0.5;
+    let lz = lookZ;
+    // 剧场里"看哪儿"也要平滑地挪：只平滑机位、不平滑看点的话，一换取景（凑近月洞 ↔ 全景）镜头会"甩"一下
+    if (this.isInTheater() && dt > 0) {
+      if (!this._lookS) this._lookS = new THREE.Vector3(lx, ly, lz);
+      const kl = 1 - Math.exp(-dt / 0.3);
+      this._lookS.x += (lx - this._lookS.x) * kl;
+      this._lookS.y += (ly - this._lookS.y) * kl;
+      this._lookS.z += (lz - this._lookS.z) * kl;
+      lx = this._lookS.x;
+      ly = this._lookS.y;
+      lz = this._lookS.z;
+    } else if (this._lookS) {
+      this._lookS.set(lx, ly, lz);
+    }
+    lx += shakeX;
+    ly += shakeY;
+    // 刚从画里钻出来：看点从画中那一点平滑交还给常规镜头（不让视线一下子跳走）
+    if (this._lookHold) {
+      const h = this._lookHold;
+      h.t += dt;
+      const k0 = Math.min(1, h.t / h.dur);
+      const k = k0 * k0 * (3 - 2 * k0);
+      lx = h.point.x + (lx - h.point.x) * k;
+      ly = h.point.y + (ly - h.point.y) * k;
+      lz = h.point.z + (lz - h.point.z) * k;
+      if (k0 >= 1) this._lookHold = null;
+    }
+    camera.lookAt(lx, ly, lz);
     if (shakeRoll !== 0) camera.rotation.z += shakeRoll;
 
     // FOV 冲击：完美接力等瞬间轻轻推一下镜头，退出时平滑收回
